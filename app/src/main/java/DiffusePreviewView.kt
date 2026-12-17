@@ -225,25 +225,25 @@ class DiffusePreviewView @JvmOverloads constructor(
             shaderFailed = false
         }
 
-        ogUserScale = (prefs.getInt("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
-        ogUserSpeed = (prefs.getInt("og_speed", 50).toFloat() / 50f)
-        ogUserStrength = (prefs.getInt("og_strength", 50).toFloat() / 50f)
-        ogFadeSeconds = (prefs.getInt("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
-        userBeatPulse = (prefs.getInt("beat", 50).toFloat() / 50f) * 2.0f
+        ogUserScale = (prefs.getIntCompat("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
+        ogUserSpeed = (prefs.getIntCompat("og_speed", 50).toFloat() / 50f)
+        ogUserStrength = (prefs.getIntCompat("og_strength", 50).toFloat() / 50f)
+        ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
+        userBeatPulse = (prefs.getIntCompat("beat", 50).toFloat() / 50f) * 2.0f
 
-        userSat = (prefs.getInt("sat", 50).toFloat() / 50f) * 1.25f
-        userBright = (prefs.getInt("bright", 50).toFloat() / 50f) * 1.0f
-        userHue = prefs.getInt("hue_shift", 0).toFloat()
+        userSat = (prefs.getIntCompat("sat", 50).toFloat() / 50f) * 1.25f
+        userBright = (prefs.getIntCompat("bright", 50).toFloat() / 50f) * 1.0f
+        userHue = prefs.getIntCompat("hue_shift", 0).toFloat()
         val tune = Triple(userSat, userBright, userHue)
         if (tune != lastTune) {
             tuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, userBright, userHue)
             lastTune = tune
         }
 
-        fluidTurbulence = prefs.getInt("fluid_turbulence", 50) / 50f
-        val detail = prefs.getInt("fluid_detail", 3).coerceIn(1, 5).toFloat()
-        val persistence = 0.2f + prefs.getInt("fluid_persistence", 50) / 100f * 0.6f
-        val frequency = 1f + prefs.getInt("fluid_frequency", 15) / 100f * 2f
+        fluidTurbulence = prefs.getIntCompat("fluid_turbulence", 50) / 50f
+        val detail = prefs.getIntCompat("fluid_detail", 3).coerceIn(1, 5).toFloat()
+        val persistence = 0.2f + prefs.getIntCompat("fluid_persistence", 50) / 100f * 0.6f
+        val frequency = 1f + prefs.getIntCompat("fluid_frequency", 15) / 100f * 2f
         if (detail != fluidComplexity || persistence != fluidPersistence || frequency != fluidFrequency) {
             runtimeShader = null
             compiledStyle = null
@@ -253,14 +253,14 @@ class DiffusePreviewView @JvmOverloads constructor(
         fluidPersistence = persistence
         fluidFrequency = frequency
 
-        fluidSwirl = prefs.getInt("fluid_swirl", 0) / 100f * 3.141593f
-        fluidStretch = 0.5f + prefs.getInt("fluid_stretch", 25) / 100f * 2f
-        fluidDirection = prefs.getInt("fluid_direction", 0) / 180f * 3.141593f
-        fluidFlow = prefs.getInt("fluid_flow", 0) / 100f * 0.15f
-        fluidMorph = prefs.getInt("fluid_morph", 50) / 50f
-        fluidOffsetX = (prefs.getInt("fluid_offset_x", 50) - 50) / 100f
-        fluidOffsetY = (prefs.getInt("fluid_offset_y", 50) - 50) / 100f
-        fluidContrast = prefs.getInt("fluid_contrast", 50) / 50f
+        fluidSwirl = prefs.getIntCompat("fluid_swirl", 0) / 100f * 3.141593f
+        fluidStretch = 0.5f + prefs.getIntCompat("fluid_stretch", 25) / 100f * 2f
+        fluidDirection = prefs.getIntCompat("fluid_direction", 0) / 180f * 3.141593f
+        fluidFlow = prefs.getIntCompat("fluid_flow", 0) / 100f * 0.15f
+        fluidMorph = prefs.getIntCompat("fluid_morph", 50) / 50f
+        fluidOffsetX = (prefs.getIntCompat("fluid_offset_x", 50) - 50) / 100f
+        fluidOffsetY = (prefs.getIntCompat("fluid_offset_y", 50) - 50) / 100f
+        fluidContrast = prefs.getIntCompat("fluid_contrast", 50) / 50f
         fluidTravelX = cos(fluidDirection)
         fluidTravelY = sin(fluidDirection)
         uniformsDirty = true
@@ -277,6 +277,18 @@ class DiffusePreviewView @JvmOverloads constructor(
     fun onPause() {
         isVisible = false
         choreographer.removeFrameCallback(this)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            choreographer.removeFrameCallback(this)
+        } else if (isVisible) {
+            lastFrameTimeNs = 0L
+            lastDrawTimeNs = 0L
+            choreographer.removeFrameCallback(this)
+            choreographer.postFrameCallback(this)
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

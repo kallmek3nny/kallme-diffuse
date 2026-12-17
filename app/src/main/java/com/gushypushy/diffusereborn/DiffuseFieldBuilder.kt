@@ -55,20 +55,35 @@ internal object DiffuseFieldBuilder {
     }
 
     /**
+     * Derives a refined, luminous pastel accent from the current album palette suitable for
+     * subtle optical glass edge highlights and status indicators without ever clashing.
+     */
+    fun accentHighlightColor(colors: List<Int>): Int {
+        val primary = resolveDisplayColors(colors).firstOrNull() ?: Color.rgb(131, 230, 178)
+        val hsv = FloatArray(3)
+        Color.colorToHSV(primary, hsv)
+        hsv[1] = hsv[1].coerceIn(0.32f, 0.68f)
+        hsv[2] = hsv[2].coerceAtLeast(0.84f).coerceAtMost(0.98f)
+        return Color.HSVToColor(255, hsv)
+    }
+
+    /**
      * Builds the soft, Kawase-blurred RGBA_F16 album-art color field that all AGSL styles warp.
      * Safe to invoke from a background worker thread.
      */
     fun buildField(art: Bitmap, fieldPx: Int): Bitmap? {
         if (art.isRecycled || fieldPx <= 0) return null
         return try {
-            val downSteps = intArrayOf(128, 64, 32, 16, 8)
+            val downSteps = intArrayOf(64, 16, 8)
+            val paint = Paint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+                isDither = true
+            }
+            val matrix = Matrix()
+            val rect = RectF(0f, 0f, downSteps[0].toFloat(), downSteps[0].toFloat())
             var cur = Bitmap.createBitmap(downSteps[0], downSteps[0], Bitmap.Config.RGBA_F16)
-            Canvas(cur).drawBitmap(
-                art,
-                null,
-                RectF(0f, 0f, downSteps[0].toFloat(), downSteps[0].toFloat()),
-                Paint(Paint.FILTER_BITMAP_FLAG)
-            )
+            Canvas(cur).drawBitmap(art, null, rect, paint)
             for (i in 1 until downSteps.size) {
                 val next = Bitmap.createScaledBitmap(cur, downSteps[i], downSteps[i], true)
                 if (!cur.isRecycled) cur.recycle()
@@ -81,12 +96,12 @@ internal object DiffuseFieldBuilder {
                 intArrayOf(16, 32, 64, fieldPx)
             }
             for (size in upSteps) {
-                val next = kawaseUpPass(cur, size)
+                val next = kawaseUpPass(cur, size, paint, matrix, rect)
                 if (!cur.isRecycled) cur.recycle()
                 cur = next
             }
 
-            applyFieldLift(cur)
+            applyFieldLift(cur, rect)
             cur
         } catch (_: Exception) {
             null
@@ -197,43 +212,38 @@ internal object DiffuseFieldBuilder {
         return ColorMatrixColorFilter(cm)
     }
 
-    private fun kawaseUpPass(src: Bitmap, size: Int): Bitmap {
+    private fun kawaseUpPass(src: Bitmap, size: Int, p: Paint, tapMatrix: Matrix, dst: RectF): Bitmap {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.RGBA_F16)
         val c = Canvas(out)
-        val p = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
-            isDither = true
-        }
-        val dst = RectF(0f, 0f, size.toFloat(), size.toFloat())
+        dst.set(0f, 0f, size.toFloat(), size.toFloat())
         val tapShader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         p.shader = tapShader
-        val tapMatrix = Matrix()
         val tapScale = size.toFloat() / src.width.toFloat()
         val d = tapScale * 1.5f
-        val offsets = arrayOf(
-            floatArrayOf(-d, -d), floatArrayOf(d, -d),
-            floatArrayOf(-d, d), floatArrayOf(d, d)
-        )
-        for ((i, o) in offsets.withIndex()) {
+        for (i in 0 until 4) {
+            val ox = if (i and 1 == 0) -d else d
+            val oy = if (i < 2) -d else d
             val share = 1f / (i + 1).toFloat()
             p.alpha = (share * 255f).toInt().coerceIn(0, 255)
             tapMatrix.setScale(tapScale, tapScale)
-            tapMatrix.postTranslate(o[0], o[1])
+            tapMatrix.postTranslate(ox, oy)
             tapShader.setLocalMatrix(tapMatrix)
             c.drawRect(dst, p)
         }
+        p.shader = null
+        p.alpha = 255
         return out
     }
 
-    private fun applyFieldLift(field: Bitmap) {
+    private fun applyFieldLift(field: Bitmap, dst: RectF) {
         val c = Canvas(field)
         val p = Paint().apply {
             color = Color.WHITE
             alpha = 18
             xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
         }
-        c.drawRect(0f, 0f, field.width.toFloat(), field.height.toFloat(), p)
+        dst.set(0f, 0f, field.width.toFloat(), field.height.toFloat())
+        c.drawRect(dst, p)
     }
 
     private fun softenShade(rawColor: Int, darken: Float): Int {

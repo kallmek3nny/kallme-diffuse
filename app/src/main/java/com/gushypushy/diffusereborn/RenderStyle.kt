@@ -525,32 +525,36 @@ private const val SHARED_HEADER = """
         return rotVec(p);
     }
 
-    float3 sampleField(float2 uv) {
+    // Native FP16 (half3) color pipeline halves GPU color register pressure & doubles ALU
+    // throughput on mobile Adreno/Mali/Xclipse GPUs while remaining visually identical to FP32.
+    half3 sampleField(float2 uv) {
         float2 tc = clamp(uv + float2(offsetX, offsetY), 0.0, 1.0) * fieldRes;
         half4 col = field.eval(tc);
         if (fieldMix < 0.999) {
             half4 prev = fieldOld.eval(tc);
             col = mix(prev, col, half(fieldMix));
         }
-        return float3(col.rgb);
+        return col.rgb;
     }
 
-    float3 boostSat(float3 c, float amount) {
-        float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
-        return clamp(mix(float3(luma, luma, luma), c, amount), 0.0, 1.0);
+    half3 boostSat(half3 c, half amount) {
+        half luma = dot(c, half3(0.2126, 0.7152, 0.0722));
+        return clamp(mix(half3(luma, luma, luma), c, amount), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
     }
 
-    float3 screenBlend(float3 base, float3 light) {
-        float3 b = clamp(base, 0.0, 1.0);
-        float3 l = clamp(light, 0.0, 1.0);
-        return float3(1.0, 1.0, 1.0) - (float3(1.0, 1.0, 1.0) - b) * (float3(1.0, 1.0, 1.0) - l);
+    half3 screenBlend(half3 base, half3 light) {
+        half3 zero = half3(0.0, 0.0, 0.0);
+        half3 one = half3(1.0, 1.0, 1.0);
+        half3 b = clamp(base, zero, one);
+        half3 l = clamp(light, zero, one);
+        return one - (one - b) * (one - l);
     }
 
-    half4 finishColor(float3 rgb, float2 fragCoord) {
+    half4 finishColor(half3 rgb, float2 fragCoord) {
         float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
-        float d = (n - 0.5) / 255.0;
-        float3 outRgb = (rgb - 0.5) * contrast + 0.5 + float3(d, d, d);
-        return half4(clamp(outRgb, 0.0, 1.0), 1.0);
+        half d = half((n - 0.5) / 255.0);
+        half3 outRgb = (rgb - half(0.5)) * half(contrast) + half(0.5) + half3(d, d, d);
+        return half4(clamp(outRgb, half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
     }
 """
 
@@ -574,11 +578,11 @@ private const val MESH_AURA_MAIN = """
         float2 a4 = float2(animC.x * 0.26, animC.y * 0.32);
 
         float2 qOff = (q - 0.5) * 0.12;
-        float3 c0 = boostSat(sampleField(float2(0.18, 0.20) + qOff), 1.24);
-        float3 c1 = boostSat(sampleField(float2(0.82, 0.22) + qOff), 1.24);
-        float3 c2 = boostSat(sampleField(float2(0.20, 0.80) + qOff), 1.24);
-        float3 c3 = boostSat(sampleField(float2(0.80, 0.78) + qOff), 1.24);
-        float3 c4 = boostSat(sampleField(float2(0.50, 0.50) + qOff * 1.3), 1.30);
+        half3 c0 = boostSat(sampleField(float2(0.18, 0.20) + qOff), half(1.24));
+        half3 c1 = boostSat(sampleField(float2(0.82, 0.22) + qOff), half(1.24));
+        half3 c2 = boostSat(sampleField(float2(0.20, 0.80) + qOff), half(1.24));
+        half3 c3 = boostSat(sampleField(float2(0.80, 0.78) + qOff), half(1.24));
+        half3 c4 = boostSat(sampleField(float2(0.50, 0.50) + qOff * 1.3), half(1.30));
 
         float spread = clamp(1.45 + scale * 1.15 - border * 0.35, 0.9, 4.0);
         float w0 = exp(-dot(wp - a0, wp - a0) * spread);
@@ -587,17 +591,18 @@ private const val MESH_AURA_MAIN = """
         float w3 = exp(-dot(wp - a3, wp - a3) * spread);
         float w4 = exp(-dot(wp - a4, wp - a4) * (spread * 0.88)) * (1.15 + border * 0.55);
 
-        float wSum = max(w0 + w1 + w2 + w3 + w4, 0.0001);
-        float3 meshCol = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / wSum;
+        float invSum = 1.0 / max(w0 + w1 + w2 + w3 + w4, 0.0001);
+        half3 meshCol = c0 * half(w0 * invSum) + c1 * half(w1 * invSum) +
+                        c2 * half(w2 * invSum) + c3 * half(w3 * invSum) + c4 * half(w4 * invSum);
 
-        float3 baseCol = boostSat(
+        half3 baseCol = boostSat(
             sampleField(p * (0.42 * (scale + border * 0.2)) + float2(0.5, 0.5) + (q - 0.5) * 0.35),
-            1.12
+            half(1.12)
         );
-        float3 col = mix(meshCol, baseCol, 0.24);
+        half3 col = mix(meshCol, baseCol, half(0.24));
 
-        float aura = exp(-dot(wp - a4, wp - a4) * 2.2) * (0.14 + border * 0.18);
-        float falloff = 0.86 + 0.14 * exp(-dot(p, p) * 0.45);
+        half aura = half(exp(-dot(wp - a4, wp - a4) * 2.2) * (0.14 + border * 0.18));
+        half falloff = half(0.86 + 0.14 * exp(-dot(p, p) * 0.45));
         col = screenBlend(col * falloff, c4 * aura);
         return finishColor(col, fragCoord);
     }
@@ -629,10 +634,10 @@ private const val LIQUID_GLASS_MAIN = """
         float2 baseUv = p * (0.46 * (scale + border * 0.35)) + float2(0.5, 0.5) +
                         float2(animC.x, animC.y) * 0.06;
         float refractAmt = 0.22 + 0.12 * turb + border * 0.12;
-        float rCh = sampleField(baseUv + N.xy * (refractAmt * 1.18)).r;
-        float gCh = sampleField(baseUv + N.xy * refractAmt).g;
-        float bCh = sampleField(baseUv + N.xy * (refractAmt * 0.82)).b;
-        float3 refracted = boostSat(float3(rCh, gCh, bCh), 1.14);
+        half rCh = sampleField(baseUv + N.xy * (refractAmt * 1.18)).r;
+        half gCh = sampleField(baseUv + N.xy * refractAmt).g;
+        half bCh = sampleField(baseUv + N.xy * (refractAmt * 0.82)).b;
+        half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.14));
 
         float3 L1 = normalize(float3(-0.42 + animC.z * 0.26, -0.52 + animC.w * 0.22, 0.74));
         float3 L2 = normalize(float3( 0.50 + animB.w * 0.18,  0.44 + animB.z * 0.18, 0.68));
@@ -653,16 +658,16 @@ private const val LIQUID_GLASS_MAIN = """
         float spec2 = (nh2_4 * nh2_4) * nh2_4 * nh2_2;
         float fresnel = pow2(max(1.0 - max(N.z, 0.0), 0.0));
 
-        float depthShade = clamp(0.78 + 0.26 * hC, 0.65, 1.14);
-        float3 col = refracted * depthShade;
-        float3 tintHi = mix(boostSat(refracted, 1.30), float3(1.0, 0.99, 0.98), 0.55);
-        float3 glassLight = tintHi * (
+        half depthShade = half(clamp(0.78 + 0.26 * hC, 0.65, 1.14));
+        half3 col = refracted * depthShade;
+        half3 tintHi = mix(boostSat(refracted, half(1.30)), half3(1.0, 0.99, 0.98), half(0.55));
+        half lightGain = half(
             spec1 * (0.48 + border * 0.32) +
             sheen * 0.10 +
             spec2 * 0.22 +
             fresnel * (0.28 + border * 0.22)
         );
-        col = screenBlend(col, glassLight);
+        col = screenBlend(col, tintHi * lightGain);
         return finishColor(col, fragCoord);
     }
 """
@@ -689,18 +694,18 @@ private const val AURORA_SILK_MAIN = """
         float r3 = pow2(0.5 + 0.5 * w3);
         float veil = 0.68 + 0.32 * cos(p.y * 1.35 - 0.15 + n1 * 0.8);
 
-        float3 cBase = sampleField(float2(n1, n2) * (0.65 + border * 0.15) + float2(0.18, 0.18));
-        float3 cA = boostSat(sampleField(float2(0.5 + ap.x * 0.38 + (n1 - 0.5) * 0.45, 0.32 + r1 * 0.35)), 1.28);
-        float3 cB = boostSat(sampleField(float2(0.5 - ap.x * 0.34 + (n2 - 0.5) * 0.45, 0.68 - r2 * 0.35)), 1.28);
+        half3 cBase = sampleField(float2(n1, n2) * (0.65 + border * 0.15) + float2(0.18, 0.18));
+        half3 cA = boostSat(sampleField(float2(0.5 + ap.x * 0.38 + (n1 - 0.5) * 0.45, 0.32 + r1 * 0.35)), half(1.28));
+        half3 cB = boostSat(sampleField(float2(0.5 - ap.x * 0.34 + (n2 - 0.5) * 0.45, 0.68 - r2 * 0.35)), half(1.28));
 
         float pulse = 1.0 + border * 0.48;
-        float3 col = cBase * 0.36;
-        col = screenBlend(col, cA * (r1 * 0.62 * veil * pulse));
-        col = screenBlend(col, cB * (r2 * 0.54 * veil * pulse));
-        col = screenBlend(col, mix(cA, cB, 0.5) * (r3 * 0.32 * veil));
+        half3 col = cBase * half(0.36);
+        col = screenBlend(col, cA * half(r1 * 0.62 * veil * pulse));
+        col = screenBlend(col, cB * half(r2 * 0.54 * veil * pulse));
+        col = screenBlend(col, mix(cA, cB, half(0.5)) * half(r3 * 0.32 * veil));
 
         float crest = pow(max(r1 * r3, 0.0001), 1.6) * veil;
-        col = screenBlend(col, mix(cA, float3(1.0, 0.99, 0.97), 0.35) * (crest * (0.34 + border * 0.25)));
+        col = screenBlend(col, mix(cA, half3(1.0, 0.99, 0.97), half(0.35)) * half(crest * (0.34 + border * 0.25)));
         return finishColor(col, fragCoord);
     }
 """
@@ -727,19 +732,19 @@ private const val FLUTED_GLASS_MAIN = """
 
         float bend = (0.068 + 0.036 * turb + border * 0.045) * lensSlope;
         float vWave = (lensZ - 0.72) * 0.045;
-        float rCh = sampleField(baseUv + float2(bend * 1.16, vWave)).r;
-        float gCh = sampleField(baseUv + float2(bend, vWave)).g;
-        float bCh = sampleField(baseUv + float2(bend * 0.84, vWave)).b;
-        float3 refracted = boostSat(float3(rCh, gCh, bCh), 1.12);
+        half rCh = sampleField(baseUv + float2(bend * 1.16, vWave)).r;
+        half gCh = sampleField(baseUv + float2(bend, vWave)).g;
+        half bCh = sampleField(baseUv + float2(bend * 0.84, vWave)).b;
+        half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.12));
 
         float bevel = 1.0 - 0.28 * smoothstep(0.76, 0.99, abs(s));
         float specMask = pow(max(1.0 - abs(s + 0.34) * 2.35, 0.0001), 3.2);
         float rimMask = pow3(max(1.0 - abs(s - 0.62) * 3.20, 0.0));
         float lightMod = 0.55 + 0.45 * sin(p.y * 2.2 + q.x * 4.0 + t * 0.35);
 
-        float3 col = refracted * bevel * (0.86 + 0.18 * lensZ);
-        float3 hiTint = mix(refracted, float3(1.0, 0.99, 0.98), 0.62);
-        col = screenBlend(col, hiTint * (specMask * lightMod * (0.24 + border * 0.18) + rimMask * 0.11));
+        half3 col = refracted * half(bevel * (0.86 + 0.18 * lensZ));
+        half3 hiTint = mix(refracted, half3(1.0, 0.99, 0.98), half(0.62));
+        col = screenBlend(col, hiTint * half(specMask * lightMod * (0.24 + border * 0.18) + rimMask * 0.11));
         return finishColor(col, fragCoord);
     }
 """
@@ -770,12 +775,12 @@ private const val MOLTEN_MARBLE_MAIN = """
 
         float2 tc1 = (r - 0.5) * (scale + border * 0.25) + float2(0.5, 0.5);
         float2 tc2 = (q - 0.5) * (scale * 0.85) + float2(0.64, 0.38);
-        float3 colA = boostSat(sampleField(tc1), 1.12);
-        float3 colB = boostSat(sampleField(tc2), 1.18);
+        half3 colA = boostSat(sampleField(tc1), half(1.12));
+        half3 colB = boostSat(sampleField(tc2), half(1.18));
 
-        float3 base = mix(colA * 0.78, colB * 1.06, fold);
-        float3 veinCol = mix(boostSat(colB, 1.35), float3(1.0, 0.97, 0.90), 0.45);
-        float3 col = screenBlend(base, veinCol * (vein * (0.30 + border * 0.28)));
+        half3 base = mix(colA * half(0.78), colB * half(1.06), half(fold));
+        half3 veinCol = mix(boostSat(colB, half(1.35)), half3(1.0, 0.97, 0.90), half(0.45));
+        half3 col = screenBlend(base, veinCol * half(vein * (0.30 + border * 0.28)));
         return finishColor(col, fragCoord);
     }
 """
@@ -824,19 +829,19 @@ private const val PRISM_RIPPLES_MAIN = """
         float2 grad = (g1 + g2 + g3) * (0.065 + 0.045 * turb + border * 0.055);
         float2 baseUv = float2(0.5 + p.x * 0.45, 0.5 + p.y * 0.36) + (q - 0.5) * 0.25;
 
-        float rCh = sampleField(baseUv + grad * 1.25).r;
-        float gCh = sampleField(baseUv + grad).g;
-        float bCh = sampleField(baseUv + grad * 0.75).b;
-        float3 refracted = boostSat(float3(rCh, gCh, bCh), 1.18);
+        half rCh = sampleField(baseUv + grad * 1.25).r;
+        half gCh = sampleField(baseUv + grad).g;
+        half bCh = sampleField(baseUv + grad * 0.75).b;
+        half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.18));
 
         float3 N = normalize(float3(-grad.x * 6.5, -grad.y * 6.5, 1.0));
-        float3 L = normalize(float3(-0.35, -0.55, 0.76));
+        float3 L = float3(-0.3498, -0.5497, 0.7596);
         float spec = pow16(max(dot(N, L), 0.0));
         float crest = pow(max(0.5 + 0.5 * wave, 0.0001), 3.6);
 
-        float3 col = refracted * (0.74 + 0.30 * (0.5 + 0.5 * wave));
-        float3 glowTint = mix(boostSat(refracted, 1.35), float3(1.0, 0.99, 0.98), 0.46);
-        col = screenBlend(col, glowTint * (crest * (0.28 + border * 0.32) + spec * (0.34 + border * 0.26)));
+        half3 col = refracted * half(0.74 + 0.30 * (0.5 + 0.5 * wave));
+        half3 glowTint = mix(boostSat(refracted, half(1.35)), half3(1.0, 0.99, 0.98), half(0.46));
+        col = screenBlend(col, glowTint * half(crest * (0.28 + border * 0.32) + spec * (0.34 + border * 0.26)));
         return finishColor(col, fragCoord);
     }
 """
@@ -898,10 +903,10 @@ private const val CAUSTICS_MAIN = """
         float2 baseUv = float2(0.5 + p.x * 0.42, 0.5 + p.y * 0.34) +
                         float2(v1.x - 0.5, v2.x - 0.5) * (0.28 + 0.14 * turb) +
                         warp * 0.35;
-        float3 poolCol = boostSat(sampleField(baseUv), 1.16);
-        float depth = 0.68 + 0.28 * (1.0 - clamp(v1.x, 0.0, 1.0));
-        float3 lightTint = mix(boostSat(poolCol, 1.35), float3(1.0, 0.99, 0.96), 0.38);
-        float3 col = screenBlend(poolCol * depth, lightTint * (caustic * (0.42 + border * 0.38)));
+        half3 poolCol = boostSat(sampleField(baseUv), half(1.16));
+        half depth = half(0.68 + 0.28 * (1.0 - clamp(v1.x, 0.0, 1.0)));
+        half3 lightTint = mix(boostSat(poolCol, half(1.35)), half3(1.0, 0.99, 0.96), half(0.38));
+        half3 col = screenBlend(poolCol * depth, lightTint * half(caustic * (0.42 + border * 0.38)));
         return finishColor(col, fragCoord);
     }
 """
@@ -931,17 +936,17 @@ private const val SOLAR_ECLIPSE_MAIN = """
         float insideMask = 1.0 - smoothstep(-0.05, 0.015, dr);
 
         float2 radialUv = float2(0.5, 0.5) + dir * clamp(r * 0.72, 0.0, 0.46) + float2(n1 - 0.5, n2 - 0.5) * 0.22;
-        float3 coronaCol = boostSat(sampleField(radialUv), 1.34);
-        float3 nebulaCol = sampleField(float2(0.5 + p.x * 0.35, 0.5 + p.y * 0.30) + float2(n1 - 0.5, n2 - 0.5) * 0.35);
+        half3 coronaCol = boostSat(sampleField(radialUv), half(1.34));
+        half3 nebulaCol = sampleField(float2(0.5 + p.x * 0.35, 0.5 + p.y * 0.30) + float2(n1 - 0.5, n2 - 0.5) * 0.35);
 
-        float3 col = nebulaCol * (0.20 + 0.14 * exp(-r * 1.6));
-        col = screenBlend(col, coronaCol * (flare * (0.78 + border * 0.55)));
-        float3 rimTint = mix(coronaCol, float3(1.0, 0.98, 0.95), 0.44);
-        col = screenBlend(col, rimTint * (ring * (0.92 + border * 0.65)));
+        half3 col = nebulaCol * half(0.20 + 0.14 * exp(-r * 1.6));
+        col = screenBlend(col, coronaCol * half(flare * (0.78 + border * 0.55)));
+        half3 rimTint = mix(coronaCol, half3(1.0, 0.98, 0.95), half(0.44));
+        col = screenBlend(col, rimTint * half(ring * (0.92 + border * 0.65)));
 
-        float innerGlow = exp(-max(-dr, 0.0) * 18.0) * 0.22;
-        float3 umbraCol = nebulaCol * 0.07 + coronaCol * innerGlow;
-        col = mix(col, umbraCol, insideMask * 0.90);
+        half innerGlow = half(exp(-max(-dr, 0.0) * 18.0) * 0.22);
+        half3 umbraCol = nebulaCol * half(0.07) + coronaCol * innerGlow;
+        col = mix(col, umbraCol, half(insideMask * 0.90));
         return finishColor(col, fragCoord);
     }
 """
@@ -970,12 +975,12 @@ private const val SILK_CONTOURS_MAIN = """
         float2 tc = float2(0.5, 0.5) +
                     (q - 0.5) * (0.65 * (scale + border * 0.2)) +
                     float2(terrace - 0.5, 0.5 - terrace) * 0.35;
-        float3 baseCol = boostSat(sampleField(tc), 1.16);
-        float elevLight = 0.62 + 0.48 * clamp(terrace, 0.0, 1.0);
-        float3 col = baseCol * elevLight * stepShade;
+        half3 baseCol = boostSat(sampleField(tc), half(1.16));
+        half elevLight = half((0.62 + 0.48 * clamp(terrace, 0.0, 1.0)) * stepShade);
+        half3 col = baseCol * elevLight;
 
-        float3 lineTint = mix(boostSat(baseCol, 1.36), float3(1.0, 0.99, 0.97), 0.42);
-        col = screenBlend(col, lineTint * (contourLine * (0.34 + border * 0.32)));
+        half3 lineTint = mix(boostSat(baseCol, half(1.36)), half3(1.0, 0.99, 0.97), half(0.42));
+        col = screenBlend(col, lineTint * half(contourLine * (0.34 + border * 0.32)));
         return finishColor(col, fragCoord);
     }
 """

@@ -895,51 +895,51 @@ class DiffuseWallpaperService : WallpaperService() {
          */
         private fun updateSettings() {
             // --- Field (the three graphics sliders the original app exposed) ---
-            // scale:    u_scale = slider * 1.2 + 0.4, per the original Player.java uniform setup.
-            // speed:    scales the timeSpeed target; 50 == the original's stock playing rate.
-            // strength: amplitude of the beat-driven u_border zoom.
-            ogUserScale = (prefs.getInt("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
-            ogUserSpeed = (prefs.getInt("og_speed", 50).toFloat() / 50f)
-            ogUserStrength = (prefs.getInt("og_strength", 50).toFloat() / 50f)
+            ogUserScale = (prefs.getIntCompat("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
+            ogUserSpeed = (prefs.getIntCompat("og_speed", 50).toFloat() / 50f)
+            ogUserStrength = (prefs.getIntCompat("og_strength", 50).toFloat() / 50f)
 
             // --- Reactivity ---
-            // beat drives the zoom border alongside og_strength; both are live in drawOgDiffuseReal.
-            userBeatPulse = (prefs.getInt("beat", 50).toFloat() / 50f) * 2.0f
+            userBeatPulse = (prefs.getIntCompat("beat", 50).toFloat() / 50f) * 2.0f
 
             // --- Colour ---
-            userSat = (prefs.getInt("sat", 50).toFloat() / 50f) * 1.25f
-            userBright = (prefs.getInt("bright", 50).toFloat() / 50f) * 1.0f
-            userHue = prefs.getInt("hue_shift", 0).toFloat()
-            // Collapse the three colour controls into one ColorMatrix applied to the field draw.
+            userSat = (prefs.getIntCompat("sat", 50).toFloat() / 50f) * 1.25f
+            userBright = (prefs.getIntCompat("bright", 50).toFloat() / 50f) * 1.0f
+            userHue = prefs.getIntCompat("hue_shift", 0).toFloat()
             val tuning = Triple(userSat, userBright, userHue)
             if (tuning != lastTune) { buildOgTuneFilter(); lastTune = tuning }
 
             // --- Depth / finish ---
-            userVignette = (prefs.getInt("vignette", 0).toFloat() / 100f) * 200f
+            userVignette = (prefs.getIntCompat("vignette", 0).toFloat() / 100f) * 200f
             if (userVignette == 0f) {
                 vignetteBitmap?.recycle()
                 vignetteBitmap = null
+                vignetteShader = null
+                vignetteShaderW = 0
+                vignetteShaderH = 0
             }
-            userGrainOpacity = prefs.getInt("grain", 22).toFloat() / 100f
+            userGrainOpacity = prefs.getIntCompat("grain", 22).toFloat() / 100f
 
             // --- Now Playing overlay ---
-            isWidgetEnabled = prefs.getBoolean("widget_on", true)
-            userWidgetScale = 0.5f + (prefs.getInt("widget_scale", 50).toFloat() / 50f)
-            userPosX = prefs.getInt("pos_x", 50).toFloat() / 100f
-            userPosY = prefs.getInt("pos_y", 50).toFloat() / 100f
+            isWidgetEnabled = prefs.getBooleanCompat("widget_on", true)
+            userWidgetScale = 0.5f + (prefs.getIntCompat("widget_scale", 50).toFloat() / 50f)
+            titlePaint.textSize = 50f * userWidgetScale
+            artistPaint.textSize = 35f * userWidgetScale
+            userPosX = prefs.getIntCompat("pos_x", 50).toFloat() / 100f
+            userPosY = prefs.getIntCompat("pos_y", 50).toFloat() / 100f
 
             // --- Album art centrepiece ---
-            isCenterArtEnabled = prefs.getBoolean("center_art_on", false)
-            centerArtBlur = prefs.getInt("center_blur", 0).toFloat() / 100f
-            centerArtOpacity = (prefs.getInt("center_opacity", 100).toFloat() / 100f * 255).toInt()
-            centerArtScale = 0.5f + (prefs.getInt("center_size", 50).toFloat() / 50f)
+            isCenterArtEnabled = prefs.getBooleanCompat("center_art_on", false)
+            centerArtBlur = prefs.getIntCompat("center_blur", 0).toFloat() / 100f
+            centerArtOpacity = (prefs.getIntCompat("center_opacity", 100).toFloat() / 100f * 255).toInt()
+            centerArtScale = 0.5f + (prefs.getIntCompat("center_size", 50).toFloat() / 50f)
             val artTuning = Triple(centerArtBlur, centerArtOpacity, centerArtScale)
             if (artTuning != appliedArtTuning) { lastProcessedArt = null; appliedArtTuning = artTuning }
 
             // --- System ---
-            isPowerSaver = prefs.getBoolean("power_saver", false)
-            isDebug = prefs.getBoolean("debug_mode", false)
-            val inkEnabled = prefs.getBoolean("ink_trails", true)
+            isPowerSaver = prefs.getBooleanCompat("power_saver", false)
+            isDebug = prefs.getBooleanCompat("debug_mode", false)
+            val inkEnabled = prefs.getBooleanCompat("ink_trails", true)
             if (isInkTrailsEnabled != inkEnabled) {
                 isInkTrailsEnabled = inkEnabled
                 setTouchEventsEnabled(inkEnabled || isDoubleTapEnabled)
@@ -947,15 +947,11 @@ class DiffuseWallpaperService : WallpaperService() {
             }
 
             val wasForceDark = isForceDarkIcons
-            isForceDarkIcons = prefs.getBoolean("force_dark_icons", false)
+            isForceDarkIcons = prefs.getBooleanCompat("force_dark_icons", false)
 
-            // The track-change palette crossfade. og_transition is in seconds so it reads the way the
-            // user thinks about it; the legacy "transition_speed" curve was unitless and confusing.
-            ogFadeSeconds = (prefs.getInt("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
-            // Palette lerp is matched to the field fade so colour and field arrive together.
+            ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
             userFadeSpeed = (1f / (ogFadeSeconds * 60f)).coerceIn(0.0005f, 0.2f)
 
-            // All GPU shader styles share the blurred-field + noise-clock pipeline.
             val nextStyle = RenderStyle.fromPreference(
                 prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
             )
@@ -975,10 +971,10 @@ class DiffuseWallpaperService : WallpaperService() {
                 notifyColorsChanged()
             }
 
-            fluidTurbulence = prefs.getInt("fluid_turbulence", 50) / 50f
-            val detail = prefs.getInt("fluid_detail", 3).coerceIn(1, 5).toFloat()
-            val persistence = 0.2f + prefs.getInt("fluid_persistence", 50) / 100f * 0.6f
-            val frequency = 1f + prefs.getInt("fluid_frequency", 15) / 100f * 2f
+            fluidTurbulence = prefs.getIntCompat("fluid_turbulence", 50) / 50f
+            val detail = prefs.getIntCompat("fluid_detail", 3).coerceIn(1, 5).toFloat()
+            val persistence = 0.2f + prefs.getIntCompat("fluid_persistence", 50) / 100f * 0.6f
+            val frequency = 1f + prefs.getIntCompat("fluid_frequency", 15) / 100f * 2f
             if (detail != fluidComplexity || persistence != fluidPersistence || frequency != fluidFrequency) {
                 ogRuntimeShader = null
                 compiledStyle = null
@@ -987,18 +983,18 @@ class DiffuseWallpaperService : WallpaperService() {
             fluidComplexity = detail
             fluidPersistence = persistence
             fluidFrequency = frequency
-            fluidSwirl = prefs.getInt("fluid_swirl", 0) / 100f * 3.141593f
-            fluidStretch = 0.5f + prefs.getInt("fluid_stretch", 25) / 100f * 2f
-            fluidDirection = prefs.getInt("fluid_direction", 0) / 180f * 3.141593f
-            fluidFlow = prefs.getInt("fluid_flow", 0) / 100f * 0.15f
-            fluidMorph = prefs.getInt("fluid_morph", 50) / 50f
-            fluidOffsetX = (prefs.getInt("fluid_offset_x", 50) - 50) / 100f
-            fluidOffsetY = (prefs.getInt("fluid_offset_y", 50) - 50) / 100f
-            fluidContrast = prefs.getInt("fluid_contrast", 50) / 50f
-            fluidPausedSpeed = prefs.getInt("fluid_idle_speed", 16) / 100f
-            fluidResponse = 0.2f + prefs.getInt("fluid_response", 20) / 100f * 4f
-            fluidTreble = prefs.getInt("fluid_treble", 0) / 100f
-            TARGET_FPS = if (isPowerSaver) 30f else prefs.getInt("fluid_fps", 60).coerceIn(15, 60).toFloat()
+            fluidSwirl = prefs.getIntCompat("fluid_swirl", 0) / 100f * 3.141593f
+            fluidStretch = 0.5f + prefs.getIntCompat("fluid_stretch", 25) / 100f * 2f
+            fluidDirection = prefs.getIntCompat("fluid_direction", 0) / 180f * 3.141593f
+            fluidFlow = prefs.getIntCompat("fluid_flow", 0) / 100f * 0.15f
+            fluidMorph = prefs.getIntCompat("fluid_morph", 50) / 50f
+            fluidOffsetX = (prefs.getIntCompat("fluid_offset_x", 50) - 50) / 100f
+            fluidOffsetY = (prefs.getIntCompat("fluid_offset_y", 50) - 50) / 100f
+            fluidContrast = prefs.getIntCompat("fluid_contrast", 50) / 50f
+            fluidPausedSpeed = prefs.getIntCompat("fluid_idle_speed", 16) / 100f
+            fluidResponse = 0.2f + prefs.getIntCompat("fluid_response", 20) / 100f * 4f
+            fluidTreble = prefs.getIntCompat("fluid_treble", 0) / 100f
+            TARGET_FPS = if (isPowerSaver) 30f else prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60).toFloat()
             ogUniformsDirty = true
             staticFrameDrawn = false
             updateEffectiveFrameRate()
@@ -1015,16 +1011,20 @@ class DiffuseWallpaperService : WallpaperService() {
             } else if (thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) {
                 capped = min(capped, 30f)
             }
-            val activeMotion = MusicListenerService.currentIsPlaying ||
-                ogFadeProgress < 1f ||
+            val transientBurst = ogFadeProgress < 1f ||
                 fadeProgress < 1f ||
                 artFadeProgress < 1f ||
                 hasInkTrails ||
                 surgeProgress > 0.01f ||
-                ogBorderEased > 0.01f
-            // When music is paused and visually settled, slow drift needs far fewer frames per second;
-            // lowering surface frame rate lets LTPO OLED displays drop refresh rate to save power.
-            return if (activeMotion) capped else min(capped, 24f)
+                ogBorderEased > 0.008f
+            if (transientBurst) return capped
+            if (!MusicListenerService.currentIsPlaying) {
+                // Paused & visually settled: slow drift looks identical at 24 fps and lets LTPO OLED drop to 24 Hz.
+                return min(capped, 24f)
+            }
+            // Dreamy/slow drift while playing without active beat pulse looks identical at 30 fps.
+            if (ogSpeedEased < 0.075f) return min(capped, 30f)
+            return capped
         }
 
         private fun updateEffectiveFrameRate() {
@@ -1173,6 +1173,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 val trebleStart = if (captureSize <= 512) 5 else 10
                 val trebleEnd = if (captureSize <= 512) 15 else 30
                 val trebleCount = (trebleEnd - trebleStart).toFloat()
+                val ecoRate = isPowerSaver || systemPowerSave || batteryLow || thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+                val captureRate = if (ecoRate) Visualizer.getMaxCaptureRate() / 3 else Visualizer.getMaxCaptureRate() / 2
                 visualizer?.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {}
                     override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
@@ -1198,7 +1200,7 @@ class DiffuseWallpaperService : WallpaperService() {
                             trebleEnergy += (targetTreble - trebleEnergy) * trebleEase
                         }
                     }
-                }, Visualizer.getMaxCaptureRate() / 2, false, true)
+                }, captureRate, false, true)
                 visualizer?.enabled = true
             } catch (e: Exception) { stopVisualizer() }
         }
@@ -2562,8 +2564,7 @@ class DiffuseWallpaperService : WallpaperService() {
                             artFadeProgress = 0f
                         }
                         if (artFadeProgress < 1.0f) {
-                            artFadeProgress += 0.02f
-                            if (artFadeProgress > 1.0f) artFadeProgress = 1.0f
+                            artFadeProgress = (artFadeProgress + (ogLastDtSec / ogFadeSeconds.coerceAtLeast(0.25f))).coerceAtMost(1.0f)
                         } else {
                             oldArt = null
                         }
@@ -2589,8 +2590,6 @@ class DiffuseWallpaperService : WallpaperService() {
                         }
 
                         if (activeArt != null || oldArt != null) {
-                            titlePaint.textSize = 50f * userWidgetScale
-                            artistPaint.textSize = 35f * userWidgetScale
                             val title = MusicListenerService.currentTitle
                             val artist = MusicListenerService.currentArtist
                             val textY = artTop + artSize + (70f * userWidgetScale)
