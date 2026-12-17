@@ -97,11 +97,18 @@ class MusicListenerService : NotificationListenerService() {
         }
     }
 
-    private val bitmapExecutor = Executors.newSingleThreadExecutor()
+    private val bitmapExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            runnable.run()
+        }, "diffuse-artwork-worker").apply { isDaemon = true }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
 
     private var lastNotifyKey: String = ""
+    private var lastNotificationCheckMs = 0L
+    private var lastNotificationPkg = ""
     @Volatile private var artworkGeneration = 0L
     @Volatile private var lastProcessedTrack = ""
     @Volatile private var lastArtworkFingerprint = 0L
@@ -296,6 +303,12 @@ class MusicListenerService : NotificationListenerService() {
             sbn.packageName == currentPackageName
         if (!isMediaNotification) return
 
+        // Coalesce burst progress updates from the same media app within 250 ms.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (sbn.packageName == lastNotificationPkg && now - lastNotificationCheckMs < 250L) return
+        lastNotificationPkg = sbn.packageName
+        lastNotificationCheckMs = now
+
         try {
             // MediaSession is preferred
             if (checkMediaSession()) return
@@ -458,8 +471,8 @@ class MusicListenerService : NotificationListenerService() {
                     if (published !== currentAlbumArt) published.recycle()
                     return@execute
                 }
-                val colorBitmap = Bitmap.createScaledBitmap(published, 100, 100, true)
-                val palette = Palette.from(colorBitmap).maximumColorCount(24).generate()
+                val colorBitmap = Bitmap.createScaledBitmap(published, 64, 64, true)
+                val palette = Palette.from(colorBitmap).maximumColorCount(16).generate()
                 colorBitmap.recycle()
                 val swatches = palette.swatches.filter {
                     it.hsl[1] > 0.25f && it.hsl[2] > 0.15f && it.hsl[2] < 0.85f

@@ -28,6 +28,7 @@ class RenderStyleTest {
         "uniform float contrast;",
         "uniform float2 halfRes;",
         "uniform float2 uvScale;",
+        "uniform float2 uvBias;",
         "uniform float4 animA;",
         "uniform float4 animB;",
         "uniform float4 animC;"

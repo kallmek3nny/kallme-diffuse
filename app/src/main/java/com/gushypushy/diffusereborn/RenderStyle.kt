@@ -27,6 +27,7 @@ enum class RenderStyle(
     val description: String,
     val swatchStart: Int,
     val swatchEnd: Int,
+    val usesAnimUniforms: Boolean,
     private val shaderSource: String
 ) {
     OG_DIFFUSE(
@@ -36,6 +37,7 @@ enum class RenderStyle(
         description = "Faithful blurred album wash gently reshaped by animated FBM noise.",
         swatchStart = 0xFF6B8EF7.toInt(),
         swatchEnd = 0xFF9C6BF5.toInt(),
+        usesAnimUniforms = false,
         shaderSource = OG_DIFFUSE_AGSL
     ),
     MESH_AURA(
@@ -45,6 +47,7 @@ enum class RenderStyle(
         description = "Orbiting chromatic light pools that melt together like backlit silk.",
         swatchStart = 0xFFFF6EA8.toInt(),
         swatchEnd = 0xFF56C6FF.toInt(),
+        usesAnimUniforms = true,
         shaderSource = SHARED_HEADER + MESH_AURA_MAIN
     ),
     LIQUID_GLASS(
@@ -54,6 +57,7 @@ enum class RenderStyle(
         description = "Sculpted molten glass swells with subtle chromatic dispersion and sheen.",
         swatchStart = 0xFF7BE8FF.toInt(),
         swatchEnd = 0xFF7B8BFF.toInt(),
+        usesAnimUniforms = true,
         shaderSource = SHARED_HEADER + LIQUID_GLASS_MAIN
     ),
     AURORA_SILK(
@@ -63,6 +67,7 @@ enum class RenderStyle(
         description = "Flowing satin aurora ribbons drifting across deep OLED velvet folds.",
         swatchStart = 0xFF39E6B8.toInt(),
         swatchEnd = 0xFF7D5CFF.toInt(),
+        usesAnimUniforms = false,
         shaderSource = SHARED_HEADER + AURORA_SILK_MAIN
     ),
     FLUTED_GLASS(
@@ -72,6 +77,7 @@ enum class RenderStyle(
         description = "Architectural vertical glass flutes refracting drifting album light.",
         swatchStart = 0xFFB8D4FF.toInt(),
         swatchEnd = 0xFF4F6FA8.toInt(),
+        usesAnimUniforms = false,
         shaderSource = SHARED_HEADER + FLUTED_GLASS_MAIN
     ),
     MOLTEN_MARBLE(
@@ -81,6 +87,7 @@ enum class RenderStyle(
         description = "Suminagashi fluid-acrylic swirls traced with luminous mineral veins.",
         swatchStart = 0xFFF2A65A.toInt(),
         swatchEnd = 0xFF9C4A7A.toInt(),
+        usesAnimUniforms = false,
         shaderSource = SHARED_HEADER + MOLTEN_MARBLE_MAIN
     ),
     PRISM_RIPPLES(
@@ -90,6 +97,7 @@ enum class RenderStyle(
         description = "Interfering concentric liquid waves glistening with prismatic crests.",
         swatchStart = 0xFF4BE2FF.toInt(),
         swatchEnd = 0xFFFF7BD5.toInt(),
+        usesAnimUniforms = true,
         shaderSource = SHARED_HEADER + PRISM_RIPPLES_MAIN
     ),
     CAUSTICS(
@@ -99,6 +107,7 @@ enum class RenderStyle(
         description = "Dual-layer Voronoi underwater light webs dancing over crystal pools.",
         swatchStart = 0xFF4EF0E0.toInt(),
         swatchEnd = 0xFF3A82F6.toInt(),
+        usesAnimUniforms = false,
         shaderSource = SHARED_HEADER + CAUSTICS_MAIN
     ),
     SOLAR_ECLIPSE(
@@ -108,6 +117,7 @@ enum class RenderStyle(
         description = "Glowing album-colored corona ring and flares around a dark velvet core.",
         swatchStart = 0xFFFF8F52.toInt(),
         swatchEnd = 0xFF282040.toInt(),
+        usesAnimUniforms = false,
         shaderSource = SHARED_HEADER + SOLAR_ECLIPSE_MAIN
     ),
     SILK_CONTOURS(
@@ -117,6 +127,7 @@ enum class RenderStyle(
         description = "Layered elevation terraces traced by silky luminous contour filaments.",
         swatchStart = 0xFFA68BFF.toInt(),
         swatchEnd = 0xFF43C6AC.toInt(),
+        usesAnimUniforms = false,
         shaderSource = SHARED_HEADER + SILK_CONTOURS_MAIN
     );
 
@@ -336,10 +347,15 @@ enum class RenderStyle(
             val s = stretch.coerceAtLeast(0.05f)
             shader.setFloatUniform("halfRes", w * 0.5f, h * 0.5f)
             shader.setFloatUniform("uvScale", s / minDim, 1f / (s * minDim))
+            shader.setFloatUniform("uvBias", 0.5f - 0.5f * s, 0.5f - 0.5f / s)
+            shader.setFloatUniform("animA", 0f, 1f, 0f, 1f)
+            shader.setFloatUniform("animB", 0f, 1f, 0f, 1f)
+            shader.setFloatUniform("animC", 0f, 1f, 0f, 1f)
         }
 
         @androidx.annotation.RequiresApi(33)
-        fun setFramePrecomputedUniforms(shader: android.graphics.RuntimeShader, t: Float) {
+        fun setFramePrecomputedUniforms(shader: android.graphics.RuntimeShader, style: RenderStyle, t: Float) {
+            if (!style.usesAnimUniforms) return
             shader.setFloatUniform("animA", sin(t * 0.31f), cos(t * 0.23f), sin(t * 0.29f), cos(t * 0.27f))
             shader.setFloatUniform("animB", sin(t * 0.25f), cos(t * 0.21f), sin(t * 0.24f), cos(t * 0.19f))
             shader.setFloatUniform("animC", sin(t * 0.18f + 1.2f), cos(t * 0.22f + 0.7f), sin(t * 0.28f), cos(t * 0.22f))
@@ -374,6 +390,7 @@ private const val OG_DIFFUSE_AGSL = """
     uniform float contrast;
     uniform float2 halfRes;
     uniform float2 uvScale;
+    uniform float2 uvBias;
     uniform float4 animA;
     uniform float4 animB;
     uniform float4 animC;
@@ -409,15 +426,8 @@ private const val OG_DIFFUSE_AGSL = """
     }
 
     half4 main(float2 fragCoord) {
-        float2 uv = fragCoord / resolution;
-        if (resolution.x > resolution.y) {
-            uv.x = uv.x * (resolution.x / resolution.y);
-        } else {
-            uv.y = uv.y / (resolution.x / resolution.y);
-        }
-        uv = (uv - 0.5) * float2(stretch, 1.0 / stretch) + 0.5;
-        float2 velocity = travel;
-        uv += velocity;
+        // Algebraically identical to aspect-normalized uv + stretch + travel with 0 per-pixel divisions/branches.
+        float2 uv = fragCoord * uvScale + uvBias + travel;
         float t = timeScaled * morph;
         float2 q = float2(fbm(uv + float2(t * 0.1, clockCos)),
                           fbm(uv + float2(t * 0.1, t)));
@@ -435,8 +445,9 @@ private const val OG_DIFFUSE_AGSL = """
         }
 
         float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
-        float d = (n - 0.5) / 255.0;
-        return half4(clamp((float3(col.rgb) - 0.5) * contrast + 0.5 + float3(d), 0.0, 1.0), 1.0);
+        half d = half((n - 0.5) / 255.0);
+        half3 outRgb = (col.rgb - half(0.5)) * half(contrast) + half(0.5) + half3(d, d, d);
+        return half4(clamp(outRgb, half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
     }
 """
 
@@ -463,6 +474,7 @@ private const val SHARED_HEADER = """
     uniform float contrast;
     uniform float2 halfRes;
     uniform float2 uvScale;
+    uniform float2 uvBias;
     uniform float4 animA;
     uniform float4 animB;
     uniform float4 animC;

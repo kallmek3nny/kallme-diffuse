@@ -43,9 +43,14 @@ class DiffusePreviewView @JvmOverloads constructor(
         const val OG_SPEED_PLAYING = 0.22f
         const val OG_TIME_WRAP = 10000f
 
-        // Shared blurred-field cache so the full-screen backdrop and the Style showcase card never
-        // duplicate Kawase blur work or fight over recycled bitmaps.
-        private val fieldExecutor = Executors.newSingleThreadExecutor()
+        // Shared blurred-field cache on a LITTLE-core background thread so preview blur work
+        // never wakes high-power performance CPU cores or duplicates Kawase work across views.
+        private val fieldExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                runnable.run()
+            }, "diffuse-preview-field").apply { isDaemon = true }
+        }
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var cachedArtSource: Bitmap? = null
         @Volatile private var buildingArtSource: Bitmap? = null
@@ -432,7 +437,7 @@ class DiffusePreviewView @JvmOverloads constructor(
 
         val morphedTime = noiseClock * fluidMorph
         shader.setFloatUniform("timeScaled", noiseClock)
-        RenderStyle.setFramePrecomputedUniforms(shader, morphedTime)
+        RenderStyle.setFramePrecomputedUniforms(shader, currentStyle, morphedTime)
         shader.setFloatUniform("border", borderValue)
         if (fluidSwirl != 0f) {
             val angle = fluidSwirl * sin(morphedTime * 0.3f)

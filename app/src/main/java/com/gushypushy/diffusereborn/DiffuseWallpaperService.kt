@@ -40,6 +40,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class DiffuseWallpaperService : WallpaperService() {
 
@@ -71,6 +72,15 @@ class DiffuseWallpaperService : WallpaperService() {
         private const val OG_SPEED_EASE = 0.2f
         private const val OG_TIME_WRAP = 10000f
         private const val OG_BORDER_EASE = 1.0f
+
+        // Shared LITTLE-core background worker across all engine instances (preview + home screen)
+        // so album-art Kawase blur builds never wake big CPU cores or spawn extra idle threads.
+        private val sharedFieldExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                runnable.run()
+            }, "diffuse-field-worker").apply { isDaemon = true }
+        }
     }
 
     inner class DiffuseEngine : Engine(),
@@ -84,6 +94,9 @@ class DiffuseWallpaperService : WallpaperService() {
         private var surfaceReady = false
         private var drawing = false
         private var visualizer: Visualizer? = null
+        private var hasAudioPermission = false
+        private var visualizerRetryAfterMs = 0L
+        private var lastVisualizerPlayingState = false
         @Volatile private var bassEnergy = 0f
         @Volatile private var trebleEnergy = 0f
         private lateinit var prefs: SharedPreferences
@@ -170,31 +183,35 @@ class DiffuseWallpaperService : WallpaperService() {
         private var fluidEffectName = "Glass Rain"
 
         private val MAX_RAIN = 300
-        private val rainX = FloatArray(MAX_RAIN)
-        private val rainY = FloatArray(MAX_RAIN)
-        private val rainSpeed = FloatArray(MAX_RAIN)
-        private val rainSize = FloatArray(MAX_RAIN)
-        private val rainAlpha = IntArray(MAX_RAIN)
-        private val rainColor = IntArray(MAX_RAIN)
+        private val rainX by lazy { FloatArray(MAX_RAIN) }
+        private val rainY by lazy { FloatArray(MAX_RAIN) }
+        private val rainSpeed by lazy { FloatArray(MAX_RAIN) }
+        private val rainSize by lazy { FloatArray(MAX_RAIN) }
+        private val rainAlpha by lazy { IntArray(MAX_RAIN) }
+        private val rainColor by lazy { IntArray(MAX_RAIN) }
 
-        private val rainPaint = Paint().apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-            isAntiAlias = true
+        private val rainPaint by lazy {
+            Paint().apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+                isAntiAlias = true
+            }
         }
 
         // PARTICLES
         private val MAX_PARTICLES = 100
-        private val partX = FloatArray(MAX_PARTICLES)
-        private val partY = FloatArray(MAX_PARTICLES)
-        private val partSpeed = FloatArray(MAX_PARTICLES)
-        private val partAlpha = FloatArray(MAX_PARTICLES)
-        private val particlePoints = FloatArray(MAX_PARTICLES * 2)
-        private val particlePaint = Paint().apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-            isAntiAlias = false
-            strokeCap = Paint.Cap.ROUND
+        private val partX by lazy { FloatArray(MAX_PARTICLES) }
+        private val partY by lazy { FloatArray(MAX_PARTICLES) }
+        private val partSpeed by lazy { FloatArray(MAX_PARTICLES) }
+        private val partAlpha by lazy { FloatArray(MAX_PARTICLES) }
+        private val particlePoints by lazy { FloatArray(MAX_PARTICLES * 2) }
+        private val particlePaint by lazy {
+            Paint().apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+                isAntiAlias = false
+                strokeCap = Paint.Cap.ROUND
+            }
         }
 
         // WIDGET PAINTS
@@ -226,7 +243,18 @@ class DiffuseWallpaperService : WallpaperService() {
         private val blobOffsetX = FloatArray(BLOB_COUNT)
         private val blobOffsetY = FloatArray(BLOB_COUNT)
 
-        private lateinit var gestureDetector: GestureDetector
+        private val gestureDetector by lazy {
+            GestureDetector(this@DiffuseWallpaperService, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (isDoubleTapEnabled) {
+                        MusicListenerService.togglePause()
+                        surgeProgress = 0.5f // Visual Feedback
+                        return true
+                    }
+                    return super.onDoubleTap(e)
+                }
+            })
+        }
 
         // VIGNETTE (zero-VRAM cached GPU RadialGradient shader)
         private val vignettePaint = Paint().apply { isDither = true }
@@ -295,49 +323,63 @@ class DiffuseWallpaperService : WallpaperService() {
         // --- LIQUID MESH ---
         private val MESH_COLS = 12
         private val MESH_ROWS = 20
-        private val verts = FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2)
-        private val origVerts = FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2)
-        private val meshPaint = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
-            isDither = true
+        private val verts by lazy { FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2) }
+        private val origVerts by lazy { FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2) }
+        private val meshPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+                isDither = true
+            }
         }
-        private val highlightPaint = Paint().apply {
-            isAntiAlias = true
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            alpha = 40
+        private val highlightPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                alpha = 40
+            }
         }
-        private val glassSheenPaint = Paint().apply {
-            isAntiAlias = true
-            isDither = true
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
+        private val glassSheenPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isDither = true
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
         }
-        private val glassFillPaint = Paint().apply {
-            isAntiAlias = true
-            isDither = true
-            style = Paint.Style.FILL
+        private val glassFillPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isDither = true
+                style = Paint.Style.FILL
+            }
         }
-        private val glassEdgePaint = Paint().apply {
-            isAntiAlias = true
-            isDither = true
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
+        private val glassEdgePaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isDither = true
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
         }
         private val glassPath = Path()
-        private val glassPath2 = Path()
-        private val albumGlassBgPaint = Paint().apply {
-            isAntiAlias = false
-            isDither = true
+        private val glassPath2 by lazy { Path() }
+        private val albumGlassBgPaint by lazy {
+            Paint().apply {
+                isAntiAlias = false
+                isDither = true
+            }
         }
-        private val albumGlassScrimPaint = Paint().apply {
-            isAntiAlias = false
-            isDither = true
-            color = Color.BLACK
+        private val albumGlassScrimPaint by lazy {
+            Paint().apply {
+                isAntiAlias = false
+                isDither = true
+                color = Color.BLACK
+            }
         }
         private var ogBackdropBitmap: Bitmap? = null
         private var ogBackdropSource: Bitmap? = null
@@ -417,9 +459,8 @@ class DiffuseWallpaperService : WallpaperService() {
         // 1 = fully new. Advances in real seconds so the fade is the same length on any refresh rate.
         private var ogFadeProgress = 1f
         private var ogFadeSeconds = 1.6f
-        // Field builds run on this single worker so they never stall the Choreographer frame
-        // callback; results are published back on the main thread via ogFieldHandler.
-        private val ogFieldExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        // Field builds run on the shared LITTLE-core daemon worker so they never stall doFrame.
+        private val ogFieldExecutor = sharedFieldExecutor
         private val ogFieldHandler = Handler(Looper.getMainLooper())
         private var ogFieldBuilding: Bitmap? = null
         @Volatile private var ogFieldGeneration = 0L
@@ -461,18 +502,20 @@ class DiffuseWallpaperService : WallpaperService() {
         }
 
         // PAINTS ARRAY
-        private val paints = ArrayList<Paint>(BLOB_COUNT).apply {
-            for (i in 0 until BLOB_COUNT) {
-                add(Paint().apply {
-                    isFilterBitmap = true
-                    isAntiAlias = true
-                    isDither = true
-                    alpha = 200
-                })
+        private val paints by lazy {
+            ArrayList<Paint>(BLOB_COUNT).apply {
+                for (i in 0 until BLOB_COUNT) {
+                    add(Paint().apply {
+                        isFilterBitmap = true
+                        isAntiAlias = true
+                        isDither = true
+                        alpha = 200
+                    })
+                }
             }
         }
 
-        private val positions = FloatArray(BLOB_COUNT * 2)
+        private val positions by lazy { FloatArray(BLOB_COUNT * 2) }
         private var time = 0f
         private val hsvCache = FloatArray(3)
 
@@ -489,22 +532,13 @@ class DiffuseWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: android.view.SurfaceHolder?) {
             super.onCreate(surfaceHolder)
-            surfaceHolder?.setFormat(PixelFormat.RGBA_8888)
-
-            gestureDetector = GestureDetector(this@DiffuseWallpaperService, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDoubleTap(e: MotionEvent): Boolean {
-                    if (isDoubleTapEnabled) {
-                        MusicListenerService.togglePause()
-                        surgeProgress = 0.5f // Visual Feedback
-                        return true
-                    }
-                    return super.onDoubleTap(e)
-                }
-            })
+            // Opaque RGBX format lets Android HWC / SurfaceFlinger skip wallpaper alpha blending.
+            surfaceHolder?.setFormat(PixelFormat.RGBX_8888)
 
             try {
                 prefs = getSharedPreferences("diffuse_prefs", Context.MODE_PRIVATE)
                 prefs.registerOnSharedPreferenceChangeListener(this)
+                refreshAudioPermissionCache()
                 updateSettings()
 
                 val filter = IntentFilter(MusicListenerService.ACTION_SURGE)
@@ -553,9 +587,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
                 centerArtBitmap = null
                 ogBackdropBitmap?.recycle()
-                // Stop the field worker before recycling its output targets, otherwise an in-flight
-                // build can publish onto a torn-down engine.
-                ogFieldExecutor.shutdownNow()
+                // Drop pending main-thread publishes before recycling this engine's targets.
+                // (sharedFieldExecutor stays alive for other engine instances.)
                 ogFieldHandler.removeCallbacksAndMessages(null)
                 ogFieldBuilding = null
                 ogFieldNew?.recycle()
@@ -997,6 +1030,7 @@ class DiffuseWallpaperService : WallpaperService() {
             TARGET_FPS = if (isPowerSaver) 30f else prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60).toFloat()
             ogUniformsDirty = true
             staticFrameDrawn = false
+            refreshAudioPermissionCache()
             updateEffectiveFrameRate()
             if (drawing) {
                 syncVisualizerWithPlayback()
@@ -1019,12 +1053,18 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogBorderEased > 0.008f
             if (transientBurst) return capped
             if (!MusicListenerService.currentIsPlaying) {
-                // Paused & visually settled: slow drift looks identical at 24 fps and lets LTPO OLED drop to 24 Hz.
-                return min(capped, 24f)
+                // Paused & visually settled: at 16% slow drift, 20 fps moves < 0.4 px/frame
+                // (indistinguishable to the eye) and cuts GPU + LTPO OLED draw by ~67% vs 60 fps.
+                return min(capped, 20f)
             }
             // Dreamy/slow drift while playing without active beat pulse looks identical at 30 fps.
             if (ogSpeedEased < 0.075f) return min(capped, 30f)
             return capped
+        }
+
+        private fun refreshAudioPermissionCache() {
+            hasAudioPermission =
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         }
 
         private fun updateEffectiveFrameRate() {
@@ -1047,10 +1087,14 @@ class DiffuseWallpaperService : WallpaperService() {
         }
 
         private fun syncVisualizerWithPlayback() {
-            val shouldRun = drawing && usesAudioResponse() && MusicListenerService.currentIsPlaying
+            val isPlaying = MusicListenerService.currentIsPlaying
+            lastVisualizerPlayingState = isPlaying
+            val shouldRun = drawing && usesAudioResponse() && isPlaying
             if (shouldRun) {
                 pausedIdleSec = 0f
-                trySetupVisualizer()
+                if (visualizer == null && hasAudioPermission) {
+                    trySetupVisualizer()
+                }
             } else if (visualizer != null && (!usesAudioResponse() || !drawing || pausedIdleSec >= 1.5f)) {
                 stopVisualizer()
             }
@@ -1062,6 +1106,8 @@ class DiffuseWallpaperService : WallpaperService() {
             drawing = shouldDraw
             if (drawing) {
                 if (activeEngines++ == 0) MusicListenerService.setHomeState(true)
+                refreshAudioPermissionCache()
+                visualizerRetryAfterMs = 0L
                 lastFrameTimeNs = System.nanoTime()
                 lastDrawTimeNs = 0L
                 ogPendingDtSec = 0f
@@ -1089,12 +1135,19 @@ class DiffuseWallpaperService : WallpaperService() {
             val dtSec = dtMs / 1000f
             time += userSpeed * (dtMs / 16.6667f) * slowMotionFactor
 
-            if (MusicListenerService.currentIsPlaying) {
+            val isPlayingNow = MusicListenerService.currentIsPlaying
+            if (isPlayingNow) {
                 pausedIdleSec = 0f
+                if (!lastVisualizerPlayingState || (visualizer == null && hasAudioPermission && usesAudioResponse())) {
+                    syncVisualizerWithPlayback()
+                }
             } else {
                 pausedIdleSec = (pausedIdleSec + dtSec).coerceAtMost(10f)
+                if (visualizer != null && pausedIdleSec >= 1.5f) {
+                    stopVisualizer()
+                }
+                lastVisualizerPlayingState = false
             }
-            syncVisualizerWithPlayback()
 
             if (isOgDiffuseMode) {
                 ogPendingDtSec += dtSec
@@ -1156,15 +1209,19 @@ class DiffuseWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             wallpaperVisible = visible
-            if (visible) screenOn = powerManager.isInteractive
+            if (visible) {
+                screenOn = powerManager.isInteractive
+                refreshAudioPermissionCache()
+            }
             updateDrawingState()
         }
 
         private fun usesAudioResponse() = (userBeatPulse > 0f && ogUserStrength > 0f) || userVignette > 0f
 
         private fun trySetupVisualizer() {
-            if (visualizer != null || !usesAudioResponse()) return
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            if (visualizer != null || !usesAudioResponse() || !hasAudioPermission) return
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            if (nowMs < visualizerRetryAfterMs) return
             try {
                 visualizer = Visualizer(0)
                 val range = Visualizer.getCaptureSizeRange()
@@ -1181,18 +1238,21 @@ class DiffuseWallpaperService : WallpaperService() {
                         if (fft != null && fft.size > trebleEnd * 2) {
                             var bassMag = 0f
                             for (i in 1 until 3) {
-                                val r = fft[i * 2].toFloat(); val iVal = fft[i * 2 + 1].toFloat()
-                                bassMag += hypot(r, iVal)
+                                val r = fft[i * 2].toFloat()
+                                val iVal = fft[i * 2 + 1].toFloat()
+                                // Fast float sqrt avoids StrictMath.hypot(Double) overhead on audio thread.
+                                bassMag += sqrt(r * r + iVal * iVal)
                             }
-                            val rawBass = bassMag / 2f
+                            val rawBass = bassMag * 0.5f
                             val targetBass = ((rawBass - 5f) / 72f).coerceIn(0f, 1f)
                             val bassEase = if (targetBass > bassEnergy) 0.34f else 0.12f
                             bassEnergy += (targetBass - bassEnergy) * bassEase
 
                             var trebleMag = 0f
                             for (i in trebleStart until trebleEnd) {
-                                val r = fft[i * 2].toFloat(); val iVal = fft[i * 2 + 1].toFloat()
-                                trebleMag += hypot(r, iVal)
+                                val r = fft[i * 2].toFloat()
+                                val iVal = fft[i * 2 + 1].toFloat()
+                                trebleMag += sqrt(r * r + iVal * iVal)
                             }
                             val rawTreble = trebleMag / trebleCount
                             val targetTreble = ((rawTreble - 4f) / 68f).coerceIn(0f, 1f)
@@ -1202,7 +1262,11 @@ class DiffuseWallpaperService : WallpaperService() {
                     }
                 }, captureRate, false, true)
                 visualizer?.enabled = true
-            } catch (e: Exception) { stopVisualizer() }
+                visualizerRetryAfterMs = 0L
+            } catch (e: Exception) {
+                visualizerRetryAfterMs = nowMs + 10_000L
+                stopVisualizer()
+            }
         }
 
         private fun stopVisualizer() {
@@ -1796,7 +1860,7 @@ class DiffuseWallpaperService : WallpaperService() {
             }
             val morphedTime = ogNoiseClock * fluidMorph
             shader.setFloatUniform("timeScaled", ogNoiseClock)
-            RenderStyle.setFramePrecomputedUniforms(shader, morphedTime)
+            RenderStyle.setFramePrecomputedUniforms(shader, currentStyle, morphedTime)
             val borderVal = ogBorderEased * 0.35f
             if (borderVal != ogBoundBorder) {
                 shader.setFloatUniform("border", borderVal)
