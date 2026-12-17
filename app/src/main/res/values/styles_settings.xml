@@ -19,12 +19,11 @@
         <item name="android:textAllCaps">true</item>
     </style>
 
-    <!-- Floating optical Liquid Glass surface -->
+    <!-- Floating optical Liquid Glass surface (background rendered by LiquidGlassLayout GPU shader) -->
     <style name="SettingsCard">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">vertical</item>
-        <item name="android:background">@drawable/liquid_glass_card</item>
         <item name="android:paddingStart">18dp</item>
         <item name="android:paddingEnd">18dp</item>
         <item name="android:paddingTop">12dp</item>

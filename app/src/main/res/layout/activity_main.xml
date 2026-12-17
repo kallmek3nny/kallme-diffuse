@@ -72,23 +72,22 @@
                     android:paddingEnd="13dp"
                     android:paddingBottom="7dp"
                     android:text="OG DIFFUSE"
-                    android:textColor="#F2FFFFFF"
+                    android:textColor="#F5FFFFFF"
                     android:textSize="10sp" />
             </LinearLayout>
 
-            <!-- Compact floating Liquid Glass Now Playing capsule -->
-            <LinearLayout
+            <!-- Compact floating GPU Liquid Glass Now Playing capsule -->
+            <com.gushypushy.diffusereborn.LiquidGlassLayout
                 android:id="@+id/nowPlayingIsland"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:background="@drawable/liquid_glass_card"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="14dp"
-                android:paddingTop="12dp"
+                android:paddingTop="13dp"
                 android:paddingEnd="12dp"
-                android:paddingBottom="12dp">
+                android:paddingBottom="13dp">
 
                 <ImageView
                     android:id="@+id/imgAlbumArt"
@@ -141,7 +140,7 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="Play music to mirror its palette"
-                        android:textColor="#96FFFFFF"
+                        android:textColor="#A0FFFFFF"
                         android:textSize="12sp" />
 
                     <LinearLayout
@@ -196,7 +195,7 @@
                         android:scaleType="centerInside"
                         android:src="@drawable/ic_next" />
                 </LinearLayout>
-            </LinearLayout>
+            </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
             <!-- Compact contextual prompt shown only while notification access is missing -->
             <TextView
@@ -218,20 +217,18 @@
                 android:textSize="13sp"
                 android:visibility="gone" />
 
-            <!-- Floating 4-tab Liquid Glass segmented capsule with sliding crystal droplet pill -->
-            <FrameLayout
+            <!-- Floating 4-tab GPU Liquid Glass segmented capsule with optical crystal droplet pill -->
+            <com.gushypushy.diffusereborn.LiquidGlassCapsule
                 android:id="@+id/tabBarContainer"
                 android:layout_width="match_parent"
                 android:layout_height="46dp"
                 android:layout_marginTop="16dp"
-                android:background="@drawable/liquid_glass_capsule"
                 android:padding="4dp">
 
-                <View
+                <com.gushypushy.diffusereborn.LiquidGlassPillIndicator
                     android:id="@+id/tabIndicator"
                     android:layout_width="80dp"
-                    android:layout_height="match_parent"
-                    android:background="@drawable/liquid_glass_tab_selected" />
+                    android:layout_height="match_parent" />
 
                 <LinearLayout
                     android:id="@+id/tabRow"
@@ -260,7 +257,7 @@
                         style="@style/LiquidTabItem"
                         android:text="System" />
                 </LinearLayout>
-            </FrameLayout>
+            </com.gushypushy.diffusereborn.LiquidGlassCapsule>
 
             <!-- Shared live unobstructed Liquid Glass shader lens (216dp hero on Styles, 136dp live monitor on Tune) -->
             <FrameLayout
@@ -317,7 +314,7 @@
                     android:paddingEnd="10dp"
                     android:paddingBottom="5dp"
                     android:text="SWIPE · PULSE"
-                    android:textColor="#E6FFFFFF"
+                    android:textColor="#F0FFFFFF"
                     android:textSize="9sp" />
 
                 <!-- Subtle bottom glass title bar -->
@@ -350,7 +347,7 @@
                         android:lineSpacingExtra="2dp"
                         android:maxLines="2"
                         android:text="Faithful blurred album wash gently reshaped by animated FBM noise."
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="#D4FFFFFF"
                         android:textSize="12sp" />
 
                     <LinearLayout
@@ -378,7 +375,6 @@
                 android:orientation="vertical"
                 android:visibility="visible">
 
-                <!-- Floating 2-column Liquid Glass style tiles -->
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Renderer" />
@@ -389,7 +385,6 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
-                <!-- Essentials card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -407,18 +402,18 @@
                         android:fontFamily="sans-serif-medium"
                         android:letterSpacing="0.16"
                         android:text="ESSENTIALS"
-                        android:textColor="#80FFFFFF"
+                        android:textColor="#8AFFFFFF"
                         android:textSize="11sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Tap value to reset"
-                        android:textColor="#58FFFFFF"
+                        android:textColor="#60FFFFFF"
                         android:textSize="10.5sp" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <include
                         android:id="@+id/rowOgScale"
@@ -437,7 +432,7 @@
                     <include
                         android:id="@+id/rowInkTrails"
                         layout="@layout/item_switch" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
             </LinearLayout>
 
             <!-- ==================== PAGE 2: TUNE ==================== -->
@@ -470,7 +465,7 @@
                     style="@style/SectionHeader"
                     android:text="Audio reactivity" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <TextView
                         style="@style/CardCaption"
@@ -497,13 +492,13 @@
                         style="@style/CardButton"
                         android:layout_marginTop="10dp"
                         android:text="Allow audio response" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Colour &amp; finish" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <include
                         android:id="@+id/rowSat"
@@ -530,13 +525,13 @@
                     <include
                         android:id="@+id/rowGrain"
                         layout="@layout/item_slider" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Fluid motion" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <include android:id="@+id/rowFluidTurbulence" layout="@layout/item_slider" />
                     <include android:id="@+id/rowFluidSwirl" layout="@layout/item_slider" />
@@ -569,7 +564,7 @@
                         <include android:id="@+id/rowFluidOffsetY" layout="@layout/item_slider" />
                         <include android:id="@+id/rowFluidIdleSpeed" layout="@layout/item_slider" />
                     </LinearLayout>
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
             </LinearLayout>
 
             <!-- ==================== PAGE 3: OVERLAYS ==================== -->
@@ -584,7 +579,7 @@
                     style="@style/SectionHeader"
                     android:text="Center artwork" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <include
                         android:id="@+id/rowCenterArt"
@@ -611,13 +606,13 @@
                             android:id="@+id/rowCenterOpacity"
                             layout="@layout/item_slider" />
                     </LinearLayout>
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Now-playing overlay" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <include
                         android:id="@+id/rowWidget"
@@ -643,13 +638,13 @@
                             android:id="@+id/rowPosY"
                             layout="@layout/item_slider" />
                     </LinearLayout>
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Music sources" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <TextView
                         style="@style/CardCaption"
@@ -666,7 +661,7 @@
                         style="@style/CardButton"
                         android:layout_marginTop="8dp"
                         android:text="Blocked apps · None" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
             </LinearLayout>
 
             <!-- ==================== PAGE 4: SYSTEM ==================== -->
@@ -681,7 +676,7 @@
                     style="@style/SectionHeader"
                     android:text="Permissions" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <TextView
                         android:id="@+id/textPermissionStatus"
@@ -690,7 +685,7 @@
                         android:layout_marginTop="4dp"
                         android:lineSpacingExtra="3dp"
                         android:text="Checking notification access…"
-                        android:textColor="#B8FFFFFF"
+                        android:textColor="#C4FFFFFF"
                         android:textSize="13sp" />
 
                     <Button
@@ -698,18 +693,18 @@
                         style="@style/CardButton"
                         android:layout_marginTop="12dp"
                         android:text="Grant notification access" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Display &amp; battery" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <TextView
                         android:id="@+id/textBatteryStatus"
                         style="@style/CardCaption"
-                        android:text="Adaptive 24–60 fps · Auto-sleep audio · 256px F16 cache" />
+                        android:text="Adaptive 24–60 fps · 3L FP16 shaders · Auto-sleep audio &amp; pocket guard" />
 
                     <include
                         android:id="@+id/rowPowerSaver"
@@ -726,13 +721,13 @@
                     <include
                         android:id="@+id/rowDebug"
                         layout="@layout/item_switch" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"
                     android:text="Presets" />
 
-                <LinearLayout style="@style/SettingsCard">
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
                     <Button
                         android:id="@+id/btnSavePreset"
@@ -751,7 +746,7 @@
                         style="@style/CardButtonDestructive"
                         android:layout_marginTop="12dp"
                         android:text="Reset to defaults" />
-                </LinearLayout>
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
@@ -804,77 +799,81 @@
             android:contentDescription="Tap to pulse live preview"
             android:focusable="true" />
 
-        <LinearLayout
+        <com.gushypushy.diffusereborn.LiquidGlassCapsule
             android:id="@+id/fullscreenControlsBar"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
             android:layout_marginBottom="36dp"
-            android:background="@drawable/liquid_glass_capsule"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:paddingStart="8dp"
             android:paddingTop="7dp"
             android:paddingEnd="8dp"
             android:paddingBottom="7dp">
 
-            <ImageButton
-                android:id="@+id/btnPeekPrev"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="@drawable/liquid_icon_circle"
-                android:contentDescription="Previous renderer style"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_prev" />
-
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_horizontal"
-                android:minWidth="136dp"
-                android:orientation="vertical"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/textPeekStyleName"
+                <ImageButton
+                    android:id="@+id/btnPeekPrev"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Previous renderer style"
+                    android:padding="9dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_prev" />
+
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="OG Diffuse"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="14sp" />
+                    android:gravity="center_horizontal"
+                    android:minWidth="136dp"
+                    android:orientation="vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp">
 
-                <TextView
-                    android:id="@+id/textPeekMeta"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="1 / 10 · Swipe or tap"
-                    android:textColor="#96FFFFFF"
-                    android:textSize="10.5sp" />
+                    <TextView
+                        android:id="@+id/textPeekStyleName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="OG Diffuse"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/textPeekMeta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="1 / 10 · Swipe or tap"
+                        android:textColor="#9CFFFFFF"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/btnPeekNext"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Next renderer style"
+                    android:padding="9dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_next" />
+
+                <ImageButton
+                    android:id="@+id/btnPeekClose"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Exit full-screen preview"
+                    android:padding="9dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close" />
             </LinearLayout>
-
-            <ImageButton
-                android:id="@+id/btnPeekNext"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="@drawable/liquid_icon_circle"
-                android:contentDescription="Next renderer style"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_next" />
-
-            <ImageButton
-                android:id="@+id/btnPeekClose"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/liquid_icon_circle"
-                android:contentDescription="Exit full-screen preview"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_close" />
-        </LinearLayout>
+        </com.gushypushy.diffusereborn.LiquidGlassCapsule>
     </FrameLayout>
 </FrameLayout>

@@ -4,12 +4,15 @@
         android:id="@android:id/background"
         android:gravity="center_vertical">
         <shape android:shape="rectangle">
-            <size android:height="6dp" />
+            <size android:height="7dp" />
             <corners android:radius="999dp" />
-            <solid android:color="#28FFFFFF" />
+            <gradient
+                android:angle="270"
+                android:startColor="#20FFFFFF"
+                android:endColor="#32FFFFFF" />
             <stroke
-                android:width="0.5dp"
-                android:color="#1CFFFFFF" />
+                android:width="0.75dp"
+                android:color="#30FFFFFF" />
         </shape>
     </item>
     <item
@@ -17,12 +20,12 @@
         android:gravity="center_vertical">
         <scale android:scaleWidth="100%">
             <shape android:shape="rectangle">
-                <size android:height="6dp" />
+                <size android:height="7dp" />
                 <corners android:radius="999dp" />
                 <gradient
                     android:angle="0"
-                    android:startColor="#B8FFFFFF"
-                    android:endColor="#F5FFFFFF" />
+                    android:startColor="#B4FFFFFF"
+                    android:endColor="#FAFFFFFF" />
             </shape>
         </scale>
     </item>

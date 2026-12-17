@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Minimalist Liquid Glass toggle row.
+  Minimalist Liquid Glass toggle row powered by custom optical LiquidGlassSwitch.
   Bound dynamically by MainActivity.bindSwitches().
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?android:attr/selectableItemBackground"
@@ -25,7 +24,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
             android:text="Setting"
-            android:textColor="#F0FFFFFF"
+            android:textColor="#F5FFFFFF"
             android:textSize="14.5sp" />
 
         <TextView
@@ -39,11 +38,9 @@
             android:visibility="gone" />
     </LinearLayout>
 
-    <androidx.appcompat.widget.SwitchCompat
+    <com.gushypushy.diffusereborn.LiquidGlassSwitch
         android:id="@+id/switchToggle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:thumb="@drawable/liquid_switch_thumb"
-        app:track="@drawable/liquid_switch_track" />
+        android:layout_width="56dp"
+        android:layout_height="32dp"
+        android:layout_marginStart="14dp" />
 </LinearLayout>

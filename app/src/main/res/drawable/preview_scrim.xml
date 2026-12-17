@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Subtle smoked neutral veil so the live blurred shader glows vibrantly through Liquid Glass -->
+    <!-- Light neutral smoked veil so rich blurred album shaders glow vibrantly through Liquid Glass -->
     <gradient
         android:angle="270"
-        android:startColor="#38080B12"
-        android:centerColor="#4A080B12"
-        android:endColor="#6E080B12" />
+        android:startColor="#20060912"
+        android:centerColor="#34060912"
+        android:endColor="#54060912" />
 </shape>

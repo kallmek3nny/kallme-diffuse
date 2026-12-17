@@ -117,6 +117,32 @@ class RenderStyleTest {
         }
     }
 
+    @Test
+    fun liquidGlassSurfaceShaderPassesAgslChecks() {
+        val src = LiquidGlassPainter.LIQUID_GLASS_SURFACE_AGSL
+        val expectedUniforms = listOf(
+            "uniform float2 resolution;",
+            "uniform float radius;",
+            "uniform float2 touchPos;",
+            "uniform float touchAlpha;",
+            "uniform float4 accentColor;",
+            "uniform float glassDarkness;",
+            "uniform float rimStrength;"
+        )
+        assertTrue("Liquid glass shader missing main", src.contains("half4 main(float2 fragCoord)"))
+        for (u in expectedUniforms) {
+            assertTrue("Liquid glass shader missing $u", src.contains(u))
+        }
+        for (forbidden in forbiddenTokens) {
+            assertFalse(
+                "Liquid glass shader contains forbidden token ${forbidden.pattern}",
+                forbidden.containsMatchIn(src)
+            )
+        }
+        assertBalancedDelimiters("LIQUID_GLASS_SURFACE", src)
+        assertGuardedPowAndSqrt("LIQUID_GLASS_SURFACE", src)
+    }
+
     private fun assertBalancedDelimiters(name: String, src: String) {
         var braces = 0
         var parens = 0

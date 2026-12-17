@@ -35,7 +35,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -103,6 +102,9 @@ class MainActivity : Activity() {
     private val styleTiles = LinkedHashMap<RenderStyle, StyleTileViews>()
     private val styleDotViews = ArrayList<View>(RenderStyle.entries.size)
     private val moodChipViews = LinkedHashMap<String, TextView>()
+    private val glassLayouts = ArrayList<LiquidGlassLayout>()
+    private val glassCapsules = ArrayList<LiquidGlassCapsule>()
+    private val glassSwitches = ArrayList<LiquidGlassSwitch>()
     private var activeMoodLabel: String? = null
     private var lastArtwork: Bitmap? = null
     private var lastPalette: List<Int> = emptyList()
@@ -245,6 +247,7 @@ class MainActivity : Activity() {
         previewView.maxFps = 30f
         applyBackdropBlur(true)
 
+        collectLiquidGlassViews(findViewById(R.id.rootFrame))
         installWindowInsets()
         bindScrollParallax()
         bindTabNavigation()
@@ -294,13 +297,26 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun collectLiquidGlassViews(view: View) {
+        when (view) {
+            is LiquidGlassLayout -> glassLayouts.add(view)
+            is LiquidGlassCapsule -> glassCapsules.add(view)
+            is LiquidGlassSwitch -> glassSwitches.add(view)
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                collectLiquidGlassViews(view.getChildAt(i))
+            }
+        }
+    }
+
     private fun applyBackdropBlur(blurred: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             previewView.setRenderEffect(
                 if (blurred) {
                     android.graphics.RenderEffect.createBlurEffect(
-                        34f,
-                        34f,
+                        24f,
+                        24f,
                         android.graphics.Shader.TileMode.CLAMP
                     )
                 } else {
@@ -917,19 +933,19 @@ class MainActivity : Activity() {
             val row = findViewById<View>(setting.rowId) ?: continue
             val label = row.findViewById<TextView>(R.id.switchLabel) ?: continue
             val caption = row.findViewById<TextView>(R.id.switchCaption) ?: continue
-            val toggle = row.findViewById<SwitchCompat>(R.id.switchToggle) ?: continue
+            val toggle = row.findViewById<LiquidGlassSwitch>(R.id.switchToggle) ?: continue
 
             label.text = setting.label
             caption.text = setting.caption
             caption.visibility = View.VISIBLE
-            toggle.isChecked = prefs.getBooleanCompat(setting.key, setting.defaultValue)
+            toggle.setChecked(prefs.getBooleanCompat(setting.key, setting.defaultValue), animate = false)
             toggle.contentDescription = setting.label
             toggle.setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(setting.key, checked).apply()
                 setting.groupId?.let { updateExpandableGroup(it, checked, animate = true) }
                 if (setting.key == "power_saver") refreshBatteryStatus()
             }
-            row.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+            row.setOnClickListener { toggle.toggle() }
         }
     }
 
@@ -945,10 +961,11 @@ class MainActivity : Activity() {
 
         for (setting in switchSettings) {
             val row = findViewById<View>(setting.rowId) ?: continue
-            val toggle = row.findViewById<SwitchCompat>(R.id.switchToggle) ?: continue
-            toggle.isChecked = prefs.getBooleanCompat(setting.key, setting.defaultValue)
+            val toggle = row.findViewById<LiquidGlassSwitch>(R.id.switchToggle) ?: continue
+            val desired = prefs.getBooleanCompat(setting.key, setting.defaultValue)
+            toggle.setChecked(desired, animate = false, notifyListener = false)
             setting.groupId?.let {
-                updateExpandableGroup(it, toggle.isChecked, animate = false)
+                updateExpandableGroup(it, desired, animate = false)
             }
         }
         refreshStyleSelection()
@@ -1107,11 +1124,17 @@ class MainActivity : Activity() {
                 shape = GradientDrawable.OVAL
                 setColor(dotTint)
             }
-            // Subtle optical refraction tint blended 25% with pure glass white on the showcase lens rim.
+            // Propagate album optical accent subtly to every Liquid Glass surface, capsule & toggle.
+            for (layout in glassLayouts) layout.setGlassAccent(dotTint)
+            for (capsule in glassCapsules) capsule.setGlassAccent(dotTint)
+            (tabIndicator as? LiquidGlassPillIndicator)?.setGlassAccent(dotTint)
+            for (sw in glassSwitches) sw.setAccentColor(dotTint)
+
+            // Subtle optical refraction tint blended 28% with pure glass white on the showcase lens rim.
             val r = (255 * 0.72f + Color.red(dotTint) * 0.28f).toInt().coerceIn(0, 255)
             val g = (255 * 0.72f + Color.green(dotTint) * 0.28f).toInt().coerceIn(0, 255)
             val b = (255 * 0.72f + Color.blue(dotTint) * 0.28f).toInt().coerceIn(0, 255)
-            val rimColor = Color.argb(102, r, g, b)
+            val rimColor = Color.argb(110, r, g, b)
             lastAccentTint = rimColor
             previewGlassRim.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
