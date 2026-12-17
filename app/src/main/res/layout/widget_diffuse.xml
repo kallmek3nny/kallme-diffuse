@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_liquid_glass_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
+
+    <ImageView
+        android:id="@+id/imgWidgetArt"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:background="@drawable/rounded_art"
+        android:contentDescription="Current album artwork"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_music_placeholder" />
+
+    <LinearLayout
+        android:id="@+id/widgetTextCluster"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="11dp"
+        android:layout_marginEnd="8dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/textWidgetTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:text="Diffuse Reborn"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/textWidgetArtist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Play music to mirror colors"
+            android:textColor="#A8FFFFFF"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/textWidgetBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/widget_badge_pill"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.06"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="2dp"
+            android:text="OG DIFFUSE"
+            android:textColor="#E8FFFFFF"
+            android:textSize="9sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/btnWidgetPrev"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/widget_icon_circle"
+            android:contentDescription="Previous track"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_prev" />
+
+        <ImageButton
+            android:id="@+id/btnWidgetPlayPause"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/widget_icon_circle"
+            android:contentDescription="Play or pause"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_play" />
+
+        <ImageButton
+            android:id="@+id/btnWidgetNext"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/widget_icon_circle"
+            android:contentDescription="Next track"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_next" />
+
+        <ImageButton
+            android:id="@+id/btnWidgetStyle"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/widget_icon_circle"
+            android:contentDescription="Next renderer style"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_style_cycle" />
+    </LinearLayout>
+</LinearLayout>

@@ -343,7 +343,8 @@ enum class RenderStyle(
             w: Float,
             h: Float,
             stretch: Float,
-            colorMatrix3x3: FloatArray?
+            colorMatrix3x3: FloatArray?,
+            transitionStyle: TransitionStyle = TransitionStyle.CROSSFADE
         ) {
             val minDim = min(w, h).coerceAtLeast(1f)
             val s = stretch.coerceAtLeast(0.05f)
@@ -353,6 +354,7 @@ enum class RenderStyle(
             shader.setFloatUniform("animA", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("animB", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("animC", 0f, 1f, 0f, 1f)
+            shader.setFloatUniform("transitionMode", transitionStyle.shaderMode)
             if (colorMatrix3x3 != null && colorMatrix3x3.size >= 9) {
                 shader.setFloatUniform("hasColorTune", 1f)
                 shader.setFloatUniform("colorRow0", colorMatrix3x3[0], colorMatrix3x3[1], colorMatrix3x3[2])
@@ -437,6 +439,7 @@ private const val OG_DIFFUSE_AGSL = """
     uniform float3 colorRow0;
     uniform float3 colorRow1;
     uniform float3 colorRow2;
+    uniform float transitionMode;
 
     // 4-corner SIMD vectorization of the exact original sin-dot hash: bit-for-bit identical
     // lattice values with 1 dot product + 1 float4 sin/mul/fract instead of 4 scalar hashes.
@@ -465,6 +468,36 @@ private const val OG_DIFFUSE_AGSL = """
         return v;
     }
 
+    float computeTransitionWeight(float2 fragCoord) {
+        if (transitionMode < 0.5) {
+            return fieldMix;
+        }
+        float2 suv = fragCoord / max(resolution, float2(1.0, 1.0));
+        if (transitionMode < 1.5) {
+            float m = clamp(fbm(suv * 2.6 + float2(timeScaled * 0.08, -timeScaled * 0.06)) * 1.15, 0.0, 1.0);
+            float edge = 0.24;
+            float thresh = mix(-edge, 1.0 + edge, fieldMix);
+            return smoothstep(m - edge, m + edge, thresh);
+        }
+        if (transitionMode < 2.5) {
+            float aspect = resolution.y / max(resolution.x, 1.0);
+            float2 d = (suv - float2(0.5, 0.5)) * float2(1.0, aspect);
+            float maxR = length(float2(0.5, 0.5 * aspect));
+            float nr = clamp(
+                length(d) / max(maxR, 0.5) + (noise(suv * 4.5 + float2(timeScaled * 0.1, 0.0)) - 0.5) * 0.12,
+                0.0,
+                1.0
+            );
+            float edge = 0.18;
+            float front = mix(-edge, 1.0 + edge, fieldMix);
+            return 1.0 - smoothstep(front - edge, front + edge, nr);
+        }
+        float sweep = clamp(suv.y * 0.82 + suv.x * 0.18 + 0.08 * sin(suv.x * 6.2831853 + timeScaled * 0.6), 0.0, 1.0);
+        float edge = 0.22;
+        float front = mix(-edge, 1.0 + edge, fieldMix);
+        return 1.0 - smoothstep(front - edge, front + edge, sweep);
+    }
+
     half4 main(float2 fragCoord) {
         // Algebraically identical to aspect-normalized uv + stretch + travel with 0 per-pixel divisions/branches.
         float2 uv = fragCoord * uvScale + uvBias + travel;
@@ -481,7 +514,7 @@ private const val OG_DIFFUSE_AGSL = """
 
         if (fieldMix < 0.999) {
             half4 prev = fieldOld.eval(tc);
-            col = mix(prev, col, half(fieldMix));
+            col = mix(prev, col, half(computeTransitionWeight(fragCoord)));
         }
 
         float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
@@ -529,6 +562,7 @@ private const val SHARED_HEADER = """
     uniform float3 colorRow0;
     uniform float3 colorRow1;
     uniform float3 colorRow2;
+    uniform float transitionMode;
 
     // Trig-free FMA polynomial hash avoids SFU sin() stalls on mobile GPUs while keeping
     // identical smooth FBM value-noise distribution across all 9 new styles.
@@ -588,14 +622,51 @@ private const val SHARED_HEADER = """
         return rotVec(p);
     }
 
+    float computeTransitionWeight(float2 fragCoord) {
+        if (transitionMode < 0.5) {
+            return fieldMix;
+        }
+        float2 suv = fragCoord / max(resolution, float2(1.0, 1.0));
+        if (transitionMode < 1.5) {
+            float m = clamp(fbm(suv * 2.6 + float2(timeScaled * 0.08, -timeScaled * 0.06)) * 1.15, 0.0, 1.0);
+            float edge = 0.24;
+            float thresh = mix(-edge, 1.0 + edge, fieldMix);
+            return smoothstep(m - edge, m + edge, thresh);
+        }
+        if (transitionMode < 2.5) {
+            float aspect = resolution.y / max(resolution.x, 1.0);
+            float2 d = (suv - float2(0.5, 0.5)) * float2(1.0, aspect);
+            float maxR = length(float2(0.5, 0.5 * aspect));
+            float nr = clamp(
+                length(d) / max(maxR, 0.5) + (noise(suv * 4.5 + float2(timeScaled * 0.1, 0.0)) - 0.5) * 0.12,
+                0.0,
+                1.0
+            );
+            float edge = 0.18;
+            float front = mix(-edge, 1.0 + edge, fieldMix);
+            return 1.0 - smoothstep(front - edge, front + edge, nr);
+        }
+        float sweep = clamp(suv.y * 0.82 + suv.x * 0.18 + 0.08 * sin(suv.x * 6.2831853 + timeScaled * 0.6), 0.0, 1.0);
+        float edge = 0.22;
+        float front = mix(-edge, 1.0 + edge, fieldMix);
+        return 1.0 - smoothstep(front - edge, front + edge, sweep);
+    }
+
+    half transitionWeight(float2 fragCoord) {
+        if (fieldMix >= 0.999) {
+            return half(1.0);
+        }
+        return half(computeTransitionWeight(fragCoord));
+    }
+
     // Native FP16 (half3) color pipeline halves GPU color register pressure & doubles ALU
     // throughput on mobile Adreno/Mali/Xclipse GPUs while remaining visually identical to FP32.
-    half3 sampleField(float2 uv) {
+    half3 sampleField(float2 uv, half txMix) {
         float2 tc = clamp(uv + float2(offsetX, offsetY), 0.0, 1.0) * fieldRes;
         half4 col = field.eval(tc);
         if (fieldMix < 0.999) {
             half4 prev = fieldOld.eval(tc);
-            col = mix(prev, col, half(fieldMix));
+            col = mix(prev, col, txMix);
         }
         return col.rgb;
     }
@@ -631,6 +702,7 @@ private const val SHARED_HEADER = """
 // --- 2. MESH AURA: luminous orbital chromatic mesh gradient ---
 private const val MESH_AURA_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -648,11 +720,11 @@ private const val MESH_AURA_MAIN = """
         float2 a4 = float2(animC.x * 0.26, animC.y * 0.32);
 
         float2 qOff = (q - 0.5) * 0.12;
-        half3 c0 = sampleField(float2(0.18, 0.20) + qOff);
-        half3 c1 = sampleField(float2(0.82, 0.22) + qOff);
-        half3 c2 = sampleField(float2(0.20, 0.80) + qOff);
-        half3 c3 = sampleField(float2(0.80, 0.78) + qOff);
-        half3 c4 = sampleField(float2(0.50, 0.50) + qOff * 1.3);
+        half3 c0 = sampleField(float2(0.18, 0.20) + qOff, txMix);
+        half3 c1 = sampleField(float2(0.82, 0.22) + qOff, txMix);
+        half3 c2 = sampleField(float2(0.20, 0.80) + qOff, txMix);
+        half3 c3 = sampleField(float2(0.80, 0.78) + qOff, txMix);
+        half3 c4 = sampleField(float2(0.50, 0.50) + qOff * 1.3, txMix);
 
         float spread = clamp(1.45 + scale * 1.15 - border * 0.35, 0.9, 4.0);
         float w0 = exp(-dot(wp - a0, wp - a0) * spread);
@@ -670,7 +742,7 @@ private const val MESH_AURA_MAIN = """
         half3 c4Boost = boostSat(c4, half(1.30));
 
         half3 baseCol = boostSat(
-            sampleField(p * (0.42 * (scale + border * 0.2)) + float2(0.5, 0.5) + (q - 0.5) * 0.35),
+            sampleField(p * (0.42 * (scale + border * 0.2)) + float2(0.5, 0.5) + (q - 0.5) * 0.35, txMix),
             half(1.12)
         );
         half3 col = mix(meshCol, baseCol, half(0.24));
@@ -692,6 +764,7 @@ private const val LIQUID_GLASS_MAIN = """
     }
 
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -708,9 +781,9 @@ private const val LIQUID_GLASS_MAIN = """
         float2 baseUv = p * (0.46 * (scale + border * 0.35)) + float2(0.5, 0.5) +
                         float2(animC.x, animC.y) * 0.06;
         float refractAmt = 0.22 + 0.12 * turb + border * 0.12;
-        half rCh = sampleField(baseUv + N.xy * (refractAmt * 1.18)).r;
-        half gCh = sampleField(baseUv + N.xy * refractAmt).g;
-        half bCh = sampleField(baseUv + N.xy * (refractAmt * 0.82)).b;
+        half rCh = sampleField(baseUv + N.xy * (refractAmt * 1.18), txMix).r;
+        half gCh = sampleField(baseUv + N.xy * refractAmt, txMix).g;
+        half bCh = sampleField(baseUv + N.xy * (refractAmt * 0.82), txMix).b;
         half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.14));
 
         // Normalized Blinn-Phong half-vectors precomputed once per frame on CPU (0 per-pixel normalize).
@@ -747,6 +820,7 @@ private const val LIQUID_GLASS_MAIN = """
 // --- 4. AURORA SILK: luminous flowing satin curtains over deep velvet ---
 private const val AURORA_SILK_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -766,9 +840,9 @@ private const val AURORA_SILK_MAIN = """
         float r3 = pow2(0.5 + 0.5 * w3);
         float veil = 0.68 + 0.32 * cos(p.y * 1.35 - 0.15 + n1 * 0.8);
 
-        half3 cBase = sampleField(float2(n1, n2) * (0.65 + border * 0.15) + float2(0.18, 0.18));
-        half3 cA = boostSat(sampleField(float2(0.5 + ap.x * 0.38 + (n1 - 0.5) * 0.45, 0.32 + r1 * 0.35)), half(1.28));
-        half3 cB = boostSat(sampleField(float2(0.5 - ap.x * 0.34 + (n2 - 0.5) * 0.45, 0.68 - r2 * 0.35)), half(1.28));
+        half3 cBase = sampleField(float2(n1, n2) * (0.65 + border * 0.15) + float2(0.18, 0.18), txMix);
+        half3 cA = boostSat(sampleField(float2(0.5 + ap.x * 0.38 + (n1 - 0.5) * 0.45, 0.32 + r1 * 0.35), txMix), half(1.28));
+        half3 cB = boostSat(sampleField(float2(0.5 - ap.x * 0.34 + (n2 - 0.5) * 0.45, 0.68 - r2 * 0.35), txMix), half(1.28));
 
         float pulse = 1.0 + border * 0.48;
         half3 col = cBase * half(0.36);
@@ -785,6 +859,7 @@ private const val AURORA_SILK_MAIN = """
 // --- 5. FLUTED GLASS: architectural cylindrical glass ribs over drifting color ---
 private const val FLUTED_GLASS_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -804,9 +879,9 @@ private const val FLUTED_GLASS_MAIN = """
 
         float bend = (0.068 + 0.036 * turb + border * 0.045) * lensSlope;
         float vWave = (lensZ - 0.72) * 0.045;
-        half rCh = sampleField(baseUv + float2(bend * 1.16, vWave)).r;
-        half gCh = sampleField(baseUv + float2(bend, vWave)).g;
-        half bCh = sampleField(baseUv + float2(bend * 0.84, vWave)).b;
+        half rCh = sampleField(baseUv + float2(bend * 1.16, vWave), txMix).r;
+        half gCh = sampleField(baseUv + float2(bend, vWave), txMix).g;
+        half bCh = sampleField(baseUv + float2(bend * 0.84, vWave), txMix).b;
         half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.12));
 
         float bevel = 1.0 - 0.28 * smoothstep(0.76, 0.99, abs(s));
@@ -824,6 +899,7 @@ private const val FLUTED_GLASS_MAIN = """
 // --- 6. MOLTEN MARBLE: suminagashi marbled ink folds with luminous veins ---
 private const val MOLTEN_MARBLE_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.05);
@@ -847,8 +923,8 @@ private const val MOLTEN_MARBLE_MAIN = """
 
         float2 tc1 = (r - 0.5) * (scale + border * 0.25) + float2(0.5, 0.5);
         float2 tc2 = (q - 0.5) * (scale * 0.85) + float2(0.64, 0.38);
-        half3 colA = boostSat(sampleField(tc1), half(1.12));
-        half3 colB = boostSat(sampleField(tc2), half(1.18));
+        half3 colA = boostSat(sampleField(tc1, txMix), half(1.12));
+        half3 colB = boostSat(sampleField(tc2, txMix), half(1.18));
 
         half3 base = mix(colA * half(0.78), colB * half(1.06), half(fold));
         half3 veinCol = mix(boostSat(colB, half(1.35)), half3(1.0, 0.97, 0.90), half(0.45));
@@ -860,6 +936,7 @@ private const val MOLTEN_MARBLE_MAIN = """
 // --- 7. PRISM RIPPLES: interfering concentric acoustic waves & chromatic crests ---
 private const val PRISM_RIPPLES_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -901,9 +978,9 @@ private const val PRISM_RIPPLES_MAIN = """
         float2 grad = (g1 + g2 + g3) * (0.065 + 0.045 * turb + border * 0.055);
         float2 baseUv = float2(0.5 + p.x * 0.45, 0.5 + p.y * 0.36) + (q - 0.5) * 0.25;
 
-        half rCh = sampleField(baseUv + grad * 1.25).r;
-        half gCh = sampleField(baseUv + grad).g;
-        half bCh = sampleField(baseUv + grad * 0.75).b;
+        half rCh = sampleField(baseUv + grad * 1.25, txMix).r;
+        half gCh = sampleField(baseUv + grad, txMix).g;
+        half bCh = sampleField(baseUv + grad * 0.75, txMix).b;
         half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.18));
 
         float3 N = normalize(float3(-grad.x * 6.5, -grad.y * 6.5, 1.0));
@@ -955,6 +1032,7 @@ private const val CAUSTICS_MAIN = """
     }
 
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -975,7 +1053,7 @@ private const val CAUSTICS_MAIN = """
         float2 baseUv = float2(0.5 + p.x * 0.42, 0.5 + p.y * 0.34) +
                         float2(v1.x - 0.5, v2.x - 0.5) * (0.28 + 0.14 * turb) +
                         warp * 0.35;
-        half3 poolCol = boostSat(sampleField(baseUv), half(1.16));
+        half3 poolCol = boostSat(sampleField(baseUv, txMix), half(1.16));
         half depth = half(0.68 + 0.28 * (1.0 - clamp(v1.x, 0.0, 1.0)));
         half3 lightTint = mix(boostSat(poolCol, half(1.35)), half3(1.0, 0.99, 0.96), half(0.38));
         half3 col = screenBlend(poolCol * depth, lightTint * half(caustic * (0.42 + border * 0.38)));
@@ -986,6 +1064,7 @@ private const val CAUSTICS_MAIN = """
 // --- 9. SOLAR ECLIPSE: moody OLED glowing corona ring & radial flares ---
 private const val SOLAR_ECLIPSE_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -1008,8 +1087,8 @@ private const val SOLAR_ECLIPSE_MAIN = """
         float insideMask = 1.0 - smoothstep(-0.05, 0.015, dr);
 
         float2 radialUv = float2(0.5, 0.5) + dir * clamp(r * 0.72, 0.0, 0.46) + float2(n1 - 0.5, n2 - 0.5) * 0.22;
-        half3 coronaCol = boostSat(sampleField(radialUv), half(1.34));
-        half3 nebulaCol = sampleField(float2(0.5 + p.x * 0.35, 0.5 + p.y * 0.30) + float2(n1 - 0.5, n2 - 0.5) * 0.35);
+        half3 coronaCol = boostSat(sampleField(radialUv, txMix), half(1.34));
+        half3 nebulaCol = sampleField(float2(0.5 + p.x * 0.35, 0.5 + p.y * 0.30) + float2(n1 - 0.5, n2 - 0.5) * 0.35, txMix);
 
         half3 col = nebulaCol * half(0.20 + 0.14 * exp(-r * 1.6));
         col = screenBlend(col, coronaCol * half(flare * (0.78 + border * 0.55)));
@@ -1026,6 +1105,7 @@ private const val SOLAR_ECLIPSE_MAIN = """
 // --- 10. SILK CONTOURS: layered topographic elevation relief & glowing filaments ---
 private const val SILK_CONTOURS_MAIN = """
     half4 main(float2 fragCoord) {
+        half txMix = transitionWeight(fragCoord);
         float2 p = centeredUv(fragCoord);
         float t = timeScaled * morph;
         float turb = max(turbulence, 0.0);
@@ -1047,7 +1127,7 @@ private const val SILK_CONTOURS_MAIN = """
         float2 tc = float2(0.5, 0.5) +
                     (q - 0.5) * (0.65 * (scale + border * 0.2)) +
                     float2(terrace - 0.5, 0.5 - terrace) * 0.35;
-        half3 baseCol = boostSat(sampleField(tc), half(1.16));
+        half3 baseCol = boostSat(sampleField(tc, txMix), half(1.16));
         half elevLight = half((0.62 + 0.48 * clamp(terrace, 0.0, 1.0)) * stepShade);
         half3 col = baseCol * elevLight;
 

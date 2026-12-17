@@ -424,6 +424,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private var appliedArtTuning = Triple(-1f, -1, -1f)
         private var currentStyle: RenderStyle = RenderStyle.OG_DIFFUSE
         private var compiledStyle: RenderStyle? = null
+        private var currentTransitionStyle: TransitionStyle = TransitionStyle.CROSSFADE
         private var ogRuntimeShader: android.graphics.RuntimeShader? = null
         private var ogUniformsDirty = true
         private var ogBoundField: BitmapShader? = null
@@ -1005,6 +1006,9 @@ class DiffuseWallpaperService : WallpaperService() {
 
             ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
             userFadeSpeed = (1f / (ogFadeSeconds * 60f)).coerceIn(0.0005f, 0.2f)
+            currentTransitionStyle = TransitionStyle.fromPreference(
+                prefs.getString(TransitionStyle.PREF_KEY, TransitionStyle.CROSSFADE.prefValue)
+            )
 
             val nextStyle = RenderStyle.fromPreference(
                 prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
@@ -1896,7 +1900,9 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("offsetX", fluidOffsetX)
                 shader.setFloatUniform("offsetY", fluidOffsetY)
                 shader.setFloatUniform("contrast", fluidContrast)
-                RenderStyle.setStaticPrecomputedUniforms(shader, w, h, fluidStretch, ogColorMatrix3x3)
+                RenderStyle.setStaticPrecomputedUniforms(
+                    shader, w, h, fluidStretch, ogColorMatrix3x3, currentTransitionStyle
+                )
                 if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
                 if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
                 fluidTravelX = cos(fluidDirection)

@@ -103,6 +103,7 @@ class MainActivity : Activity() {
     private val styleTiles = LinkedHashMap<RenderStyle, StyleTileViews>()
     private val styleDotViews = ArrayList<View>(RenderStyle.entries.size)
     private val moodChipViews = LinkedHashMap<String, TextView>()
+    private val transitionChipViews = LinkedHashMap<TransitionStyle, TextView>()
     private val glassLayouts = ArrayList<LiquidGlassLayout>()
     private val glassCapsules = ArrayList<LiquidGlassCapsule>()
     private val glassSwitches = ArrayList<LiquidGlassSwitch>()
@@ -256,6 +257,7 @@ class MainActivity : Activity() {
         bindScrollParallax()
         bindTabNavigation()
         bindStylePicker()
+        bindTransitionPicker()
         bindQuickMoods()
         bindFullscreenPeek()
         bindSliders()
@@ -651,6 +653,55 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun bindTransitionPicker() {
+        val row = findViewById<LinearLayout>(R.id.transitionStylesRow) ?: return
+        row.removeAllViews()
+        transitionChipViews.clear()
+        for ((index, style) in TransitionStyle.entries.withIndex()) {
+            val chip = TextView(this).apply {
+                text = style.shortLabel
+                setTextColor(0xE8FFFFFF.toInt())
+                textSize = 12.5f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setBackgroundResource(R.drawable.liquid_chip_bg)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                isClickable = true
+                isFocusable = true
+            }
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (index > 0) marginStart = dp(8)
+            }
+            chip.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                prefs.edit().putString(TransitionStyle.PREF_KEY, style.prefValue).apply()
+                refreshTransitionSelection(style)
+                // Demo the newly selected transition live on both preview lenses!
+                previewShowcase.triggerTransitionDemo()
+                previewView.triggerTransitionDemo()
+            }
+            transitionChipViews[style] = chip
+            row.addView(chip, params)
+        }
+        refreshTransitionSelection()
+    }
+
+    private fun refreshTransitionSelection(
+        active: TransitionStyle = TransitionStyle.fromPreference(
+            prefs.getString(TransitionStyle.PREF_KEY, TransitionStyle.CROSSFADE.prefValue)
+        )
+    ) {
+        for ((style, chip) in transitionChipViews) {
+            val selected = style == active
+            chip.setBackgroundResource(
+                if (selected) R.drawable.liquid_glass_tab_selected else R.drawable.liquid_chip_bg
+            )
+            chip.setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xC8FFFFFF.toInt())
+        }
+    }
+
     private data class QuickMood(
         val label: String,
         val ints: Map<String, Int>,
@@ -836,6 +887,7 @@ class MainActivity : Activity() {
     private fun selectRenderStyle(style: RenderStyle) {
         prefs.edit().putString(RenderStyle.PREF_KEY, style.prefValue).apply()
         refreshStyleSelection(style)
+        DiffuseAppWidgetProvider.requestUpdate(this)
         previewShowcase.triggerPulse(0.75f)
         previewView.triggerPulse(0.65f)
         // Subtle optical specular flash & glass breath on the showcase lens.
@@ -973,6 +1025,7 @@ class MainActivity : Activity() {
             }
         }
         refreshStyleSelection()
+        refreshTransitionSelection()
         refreshBatteryStatus()
         updateSourceButtonLabels()
     }
@@ -1056,11 +1109,28 @@ class MainActivity : Activity() {
             updateExpandableGroup(R.id.groupAdvancedFluid, advancedFluidExpanded, animate = true)
         }
 
+        findViewById<Button>(R.id.btnPinWidget)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            requestPinHomeWidget()
+        }
         findViewById<Button>(R.id.btnWhitelist).setOnClickListener { showAppFilterDialog(allowList = true) }
         findViewById<Button>(R.id.btnBlacklist).setOnClickListener { showAppFilterDialog(allowList = false) }
         findViewById<Button>(R.id.btnSavePreset).setOnClickListener { showSavePresetDialog() }
         findViewById<Button>(R.id.btnLoadPreset).setOnClickListener { showLoadPresetDialog() }
         findViewById<Button>(R.id.btnResetAll).setOnClickListener { confirmReset() }
+    }
+
+    private fun requestPinHomeWidget() {
+        val manager = android.appwidget.AppWidgetManager.getInstance(this)
+        val provider = ComponentName(this, DiffuseAppWidgetProvider::class.java)
+        if (manager.isRequestPinAppWidgetSupported) {
+            val requested = runCatching { manager.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+            if (requested) {
+                showToast("Place the Diffuse Liquid Glass widget on your home screen.")
+                return
+            }
+        }
+        showToast("Long-press your home screen → Widgets → Diffuse Liquid Glass to add it.")
     }
 
     private fun refreshPermissionState() {

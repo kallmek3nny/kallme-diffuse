@@ -242,6 +242,7 @@ class MusicListenerService : NotificationListenerService() {
         // App-only broadcast
         val intent = Intent(ACTION_METADATA_CHANGED).setPackage(packageName)
         sendBroadcast(intent)
+        DiffuseAppWidgetProvider.requestUpdate(this)
     }
 
     private fun pickActiveController(): android.media.session.MediaController? {

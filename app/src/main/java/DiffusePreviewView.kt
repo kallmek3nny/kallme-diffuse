@@ -120,6 +120,9 @@ class DiffusePreviewView @JvmOverloads constructor(
     // Shared rendering settings (mirrored from DiffuseWallpaperService)
     private var currentStyle: RenderStyle = RenderStyle.OG_DIFFUSE
     private var compiledStyle: RenderStyle? = null
+    private var currentTransitionStyle: TransitionStyle = TransitionStyle.CROSSFADE
+    private var demoTransitionProgress: Float = 1f
+    private var demoTransitionFromField: Bitmap? = null
     private var ogUserScale = 1.0f
     private var ogUserSpeed = 1.0f
     private var ogUserStrength = 1.0f
@@ -220,6 +223,23 @@ class DiffusePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Plays a live preview of the currently selected track-change transition animation. */
+    fun triggerTransitionDemo() {
+        if (demoTransitionFromField == null || demoTransitionFromField?.isRecycled == true) {
+            demoTransitionFromField = DiffuseFieldBuilder.buildIdleField(
+                listOf(
+                    Color.rgb(228, 92, 134),
+                    Color.rgb(246, 174, 78),
+                    Color.rgb(122, 68, 204),
+                    Color.rgb(42, 198, 214)
+                ),
+                PREVIEW_FIELD_PX
+            )
+        }
+        demoTransitionProgress = 0f
+        invalidate()
+    }
+
     private fun updateSettings() {
         val nextStyle = RenderStyle.fromPreference(
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
@@ -235,6 +255,9 @@ class DiffusePreviewView @JvmOverloads constructor(
         ogUserSpeed = (prefs.getIntCompat("og_speed", 50).toFloat() / 50f)
         ogUserStrength = (prefs.getIntCompat("og_strength", 50).toFloat() / 50f)
         ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
+        currentTransitionStyle = TransitionStyle.fromPreference(
+            prefs.getString(TransitionStyle.PREF_KEY, TransitionStyle.CROSSFADE.prefValue)
+        )
         userBeatPulse = (prefs.getIntCompat("beat", 50).toFloat() / 50f) * 2.0f
 
         userSat = (prefs.getIntCompat("sat", 50).toFloat() / 50f) * 1.25f
@@ -323,6 +346,10 @@ class DiffusePreviewView @JvmOverloads constructor(
         } else {
             syntheticPulse = 0f
         }
+        if (demoTransitionProgress < 1f) {
+            val demoDuration = ogFadeSeconds.coerceIn(0.9f, 2.2f)
+            demoTransitionProgress = (demoTransitionProgress + dtSec / demoDuration).coerceAtMost(1f)
+        }
 
         if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 500_000L) {
             invalidate()
@@ -350,8 +377,19 @@ class DiffusePreviewView @JvmOverloads constructor(
 
         val elapsedSec = ((android.os.SystemClock.uptimeMillis() - fieldReadyUptimeMs).coerceAtLeast(0L)) / 1000f
         val rawMix = if (albumField == null) 1f else (elapsedSec / ogFadeSeconds).coerceIn(0f, 1f)
-        val easedMix = rawMix * rawMix * (3f - 2f * rawMix)
-        val prevField = prevArtField?.takeIf { albumField != null && easedMix < 0.999f && !it.isRecycled }
+        val trackMix = rawMix * rawMix * (3f - 2f * rawMix)
+        val demoActive = demoTransitionProgress < 0.999f && demoTransitionFromField?.isRecycled == false
+        val easedMix = if (demoActive) {
+            val d = demoTransitionProgress
+            d * d * (3f - 2f * d)
+        } else {
+            trackMix
+        }
+        val prevField = if (demoActive) {
+            demoTransitionFromField
+        } else {
+            prevArtField?.takeIf { albumField != null && easedMix < 0.999f && !it.isRecycled }
+        }
 
         // Combine subtle organic breathing + user tap pulse for beat preview.
         val breathPulse = (0.14f + 0.14f * sin(noiseClock * 2.2f)) * (ogUserStrength.coerceIn(0f, 1.5f) * 0.35f)
@@ -429,7 +467,9 @@ class DiffusePreviewView @JvmOverloads constructor(
             shader.setFloatUniform("offsetX", fluidOffsetX)
             shader.setFloatUniform("offsetY", fluidOffsetY)
             shader.setFloatUniform("contrast", fluidContrast)
-            RenderStyle.setStaticPrecomputedUniforms(shader, w, h, fluidStretch, colorMatrix3x3)
+            RenderStyle.setStaticPrecomputedUniforms(
+                shader, w, h, fluidStretch, colorMatrix3x3, currentTransitionStyle
+            )
             if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
             if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
             shaderWidth = w

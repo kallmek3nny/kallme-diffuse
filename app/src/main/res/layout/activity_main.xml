@@ -427,6 +427,45 @@
                         android:id="@+id/rowOgTransition"
                         layout="@layout/item_slider" />
 
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="8dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:text="Transition style"
+                            android:textColor="#F0FFFFFF"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="How one track melts into the next. Tap to preview live."
+                            android:textColor="#6CFFFFFF"
+                            android:textSize="11sp" />
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:clipToPadding="false"
+                            android:overScrollMode="never"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/transitionStylesRow"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+                    </LinearLayout>
+
                     <View style="@style/GlassDivider" />
 
                     <include
@@ -596,6 +635,23 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
+
+                <TextView
+                    style="@style/SectionHeader"
+                    android:text="Home-screen widget" />
+
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+                    <TextView
+                        style="@style/CardCaption"
+                        android:text="Matching Liquid Glass Now Playing widget with live BPM badge, playback controls, and a 1-tap style switcher." />
+
+                    <Button
+                        android:id="@+id/btnPinWidget"
+                        style="@style/CardButton"
+                        android:layout_marginTop="8dp"
+                        android:text="Add Liquid Glass widget to home screen" />
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
                 <TextView
                     style="@style/SectionHeader"

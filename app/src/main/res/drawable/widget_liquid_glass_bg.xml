@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Smoked optical Liquid Glass body for home-screen widget -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:startColor="#8C151B28"
+                android:centerColor="#720D121E"
+                android:endColor="#860B0F19" />
+            <corners android:radius="26dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#52FFFFFF" />
+        </shape>
+    </item>
+    <!-- Curved upper liquid meniscus specular highlight -->
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#34FFFFFF"
+                android:centerColor="#04FFFFFF"
+                android:centerY="0.28"
+                android:endColor="#00FFFFFF" />
+            <corners android:radius="25dp" />
+        </shape>
+    </item>
+    <!-- Subtle bottom caustic bounce -->
+    <item
+        android:left="2dp"
+        android:top="2dp"
+        android:right="2dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="90"
+                android:startColor="#1AFFFFFF"
+                android:centerColor="#00FFFFFF"
+                android:centerY="0.16"
+                android:endColor="#00FFFFFF" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+</layer-list>

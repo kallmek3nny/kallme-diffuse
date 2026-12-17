@@ -35,7 +35,8 @@ class RenderStyleTest {
         "uniform float hasColorTune;",
         "uniform float3 colorRow0;",
         "uniform float3 colorRow1;",
-        "uniform float3 colorRow2;"
+        "uniform float3 colorRow2;",
+        "uniform float transitionMode;"
     )
 
     private val forbiddenTokens = listOf(
@@ -146,6 +147,17 @@ class RenderStyleTest {
         }
         assertBalancedDelimiters("LIQUID_GLASS_SURFACE", src)
         assertGuardedPowAndSqrt("LIQUID_GLASS_SURFACE", src)
+    }
+
+    @Test
+    fun transitionStyleResolutionCoversAllModes() {
+        assertEquals(4, TransitionStyle.entries.size)
+        for (style in TransitionStyle.entries) {
+            assertEquals(style, TransitionStyle.fromPreference(style.prefValue))
+            assertEquals(style, TransitionStyle.fromPreference(style.shortLabel))
+        }
+        assertEquals(TransitionStyle.CROSSFADE, TransitionStyle.fromPreference(null))
+        assertEquals(TransitionStyle.CROSSFADE, TransitionStyle.fromPreference("unknown"))
     }
 
     private fun assertBalancedDelimiters(name: String, src: String) {

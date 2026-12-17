@@ -65,5 +65,21 @@
 
         <service android:name=".NowPlayingWidgetService" android:exported="false" />
 
+        <receiver
+            android:name=".DiffuseAppWidgetProvider"
+            android:exported="true"
+            android:label="Diffuse Liquid Glass">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.gushypushy.diffusereborn.WIDGET_PREV" />
+                <action android:name="com.gushypushy.diffusereborn.WIDGET_PLAY_PAUSE" />
+                <action android:name="com.gushypushy.diffusereborn.WIDGET_NEXT" />
+                <action android:name="com.gushypushy.diffusereborn.WIDGET_NEXT_STYLE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/diffuse_widget_info" />
+        </receiver>
+
     </application>
 </manifest>
