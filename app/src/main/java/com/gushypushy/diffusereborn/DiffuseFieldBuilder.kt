@@ -1,0 +1,250 @@
+package com.gushypushy.diffusereborn
+
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Shared thread-safe builders for the soft RGBA_F16 color field and color-tuning filter used by
+ * both [DiffuseWallpaperService] and [DiffusePreviewView].
+ */
+internal object DiffuseFieldBuilder {
+
+    // Used only before any real album palette has been extracted (when MusicListenerService still
+    // holds its initial all-LTGRAY placeholder), so browsing styles before playing music looks rich.
+    private val DEFAULT_AMBIENT_PALETTE = listOf(
+        Color.rgb(36, 72, 152),
+        Color.rgb(72, 168, 232),
+        Color.rgb(128, 76, 206),
+        Color.rgb(224, 106, 148),
+        Color.rgb(52, 196, 184)
+    )
+
+    fun resolveDisplayColors(colors: List<Int>): List<Int> {
+        if (colors.isEmpty()) return DEFAULT_AMBIENT_PALETTE
+        val hsv = FloatArray(3)
+        var maxSat = 0f
+        var minVal = 1f
+        var maxVal = 0f
+        for (c in colors) {
+            Color.colorToHSV(c, hsv)
+            if (hsv[1] > maxSat) maxSat = hsv[1]
+            if (hsv[2] < minVal) minVal = hsv[2]
+            if (hsv[2] > maxVal) maxVal = hsv[2]
+        }
+        // Only swap in the ambient palette when every swatch is identical flat neutral gray
+        // (matching MusicListenerService's uninitialized 5x Color.LTGRAY default).
+        if (colors.distinct().size <= 1 && maxSat < 0.04f && (maxVal - minVal) < 0.04f) {
+            return DEFAULT_AMBIENT_PALETTE
+        }
+        return colors
+    }
+
+    /**
+     * Builds the soft, Kawase-blurred RGBA_F16 album-art color field that all AGSL styles warp.
+     * Safe to invoke from a background worker thread.
+     */
+    fun buildField(art: Bitmap, fieldPx: Int): Bitmap? {
+        if (art.isRecycled || fieldPx <= 0) return null
+        return try {
+            val downSteps = intArrayOf(128, 64, 32, 16, 8)
+            var cur = Bitmap.createBitmap(downSteps[0], downSteps[0], Bitmap.Config.RGBA_F16)
+            Canvas(cur).drawBitmap(
+                art,
+                null,
+                RectF(0f, 0f, downSteps[0].toFloat(), downSteps[0].toFloat()),
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+            for (i in 1 until downSteps.size) {
+                val next = Bitmap.createScaledBitmap(cur, downSteps[i], downSteps[i], true)
+                if (!cur.isRecycled) cur.recycle()
+                cur = next
+            }
+
+            val upSteps = if (fieldPx > 128) {
+                intArrayOf(16, 32, 64, 128, fieldPx)
+            } else {
+                intArrayOf(16, 32, 64, fieldPx)
+            }
+            for (size in upSteps) {
+                val next = kawaseUpPass(cur, size)
+                if (!cur.isRecycled) cur.recycle()
+                cur = next
+            }
+
+            applyFieldLift(cur)
+            cur
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Builds a smooth organic multi-lobe RGBA_F16 palette field when no album art is available.
+     */
+    fun buildIdleField(rawColors: List<Int>, fieldPx: Int): Bitmap? {
+        if (fieldPx <= 0) return null
+        val resolved = resolveDisplayColors(rawColors)
+        val palette = List(4) { index -> resolved.getOrElse(index) { Color.DKGRAY } }
+        val bitmap = try {
+            Bitmap.createBitmap(fieldPx, fieldPx, Bitmap.Config.RGBA_F16)
+        } catch (_: Exception) {
+            return null
+        }
+
+        val fieldCanvas = Canvas(bitmap)
+        val paint = Paint().apply {
+            isAntiAlias = true
+            isFilterBitmap = true
+            isDither = true
+        }
+
+        fieldCanvas.drawColor(softenShade(palette[0], 0.44f))
+
+        val centers = arrayOf(
+            floatArrayOf(0.20f, 0.20f),
+            floatArrayOf(0.80f, 0.29f),
+            floatArrayOf(0.25f, 0.78f),
+            floatArrayOf(0.82f, 0.82f),
+            floatArrayOf(0.52f, 0.52f)
+        )
+        val shades = intArrayOf(
+            softenShade(palette[0], 0.98f),
+            softenShade(palette[1], 0.94f),
+            softenShade(palette[2], 0.88f),
+            softenShade(palette[3], 0.92f),
+            softenShade(palette[0], 0.78f)
+        )
+        val radius = fieldPx * 0.58f
+        for (index in centers.indices) {
+            val cx = centers[index][0] * fieldPx
+            val cy = centers[index][1] * fieldPx
+            paint.shader = RadialGradient(
+                cx,
+                cy,
+                radius,
+                intArrayOf(
+                    withAlpha(shades[index], if (index == centers.lastIndex) 140 else 198),
+                    withAlpha(shades[index], 76),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.56f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            fieldCanvas.drawRect(0f, 0f, fieldPx.toFloat(), fieldPx.toFloat(), paint)
+        }
+        paint.shader = null
+        return bitmap
+    }
+
+    /**
+     * Collapses saturation, brightness, and Rec.709 luminance-preserving hue rotation into a
+     * single ColorMatrixColorFilter, returning null when all controls are neutral.
+     */
+    fun buildColorTuneFilter(userSat: Float, userBright: Float, userHue: Float): ColorMatrixColorFilter? {
+        val sat = userSat.coerceIn(0f, 2.5f)
+        val bright = userBright.coerceIn(0.2f, 2.0f)
+        val hue = userHue
+        if (abs(sat - 1f) < 0.01f && abs(bright - 1f) < 0.01f && abs(hue) < 0.5f) {
+            return null
+        }
+        val cm = ColorMatrix()
+        cm.setSaturation(sat)
+        if (abs(hue) > 0.5f) {
+            val rad = hue / 180f * PI.toFloat()
+            val c = cos(rad)
+            val s = sin(rad)
+            val lr = 0.213f
+            val lg = 0.715f
+            val lb = 0.072f
+            cm.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        lr + c * (1f - lr) + s * (-lr), lg + c * (-lg) + s * (-lg), lb + c * (-lb) + s * (1f - lb), 0f, 0f,
+                        lr + c * (-lr) + s * 0.143f, lg + c * (1f - lg) + s * 0.140f, lb + c * (-lb) + s * (-0.283f), 0f, 0f,
+                        lr + c * (-lr) + s * (-(1f - lr)), lg + c * (-lg) + s * lg, lb + c * (1f - lb) + s * lb, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+        if (abs(bright - 1f) > 0.01f) {
+            cm.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        bright, 0f, 0f, 0f, 0f,
+                        0f, bright, 0f, 0f, 0f,
+                        0f, 0f, bright, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+        return ColorMatrixColorFilter(cm)
+    }
+
+    private fun kawaseUpPass(src: Bitmap, size: Int): Bitmap {
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.RGBA_F16)
+        val c = Canvas(out)
+        val p = Paint().apply {
+            isAntiAlias = true
+            isFilterBitmap = true
+            isDither = true
+        }
+        val dst = RectF(0f, 0f, size.toFloat(), size.toFloat())
+        val tapShader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        p.shader = tapShader
+        val tapMatrix = Matrix()
+        val tapScale = size.toFloat() / src.width.toFloat()
+        val d = tapScale * 1.5f
+        val offsets = arrayOf(
+            floatArrayOf(-d, -d), floatArrayOf(d, -d),
+            floatArrayOf(-d, d), floatArrayOf(d, d)
+        )
+        for ((i, o) in offsets.withIndex()) {
+            val share = 1f / (i + 1).toFloat()
+            p.alpha = (share * 255f).toInt().coerceIn(0, 255)
+            tapMatrix.setScale(tapScale, tapScale)
+            tapMatrix.postTranslate(o[0], o[1])
+            tapShader.setLocalMatrix(tapMatrix)
+            c.drawRect(dst, p)
+        }
+        return out
+    }
+
+    private fun applyFieldLift(field: Bitmap) {
+        val c = Canvas(field)
+        val p = Paint().apply {
+            color = Color.WHITE
+            alpha = 18
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        }
+        c.drawRect(0f, 0f, field.width.toFloat(), field.height.toFloat(), p)
+    }
+
+    private fun softenShade(rawColor: Int, darken: Float): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(rawColor, hsv)
+        hsv[1] = (hsv[1] * 1.05f).coerceIn(0.24f, 0.90f)
+        hsv[2] = (hsv[2] * darken).coerceIn(0.16f, 0.88f)
+        return Color.HSVToColor(255, hsv)
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int {
+        return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+    }
+}

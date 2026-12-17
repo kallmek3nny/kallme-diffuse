@@ -19,6 +19,11 @@ local.properties
 .kotlin/
 .remember/
 
+# Local backups and device test captures
+*.bak-*
+/backups/
+/phone-test/
+
 # Scratch screenshots and UI hierarchy dumps (see CLAUDE.md)
 /*.png
 /after_set_wallpaper.xml

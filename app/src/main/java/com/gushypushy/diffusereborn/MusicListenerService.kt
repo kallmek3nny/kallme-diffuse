@@ -49,17 +49,30 @@ class MusicListenerService : NotificationListenerService() {
         var currentAlbumArt: Bitmap? = null
 
         @Volatile private var isHomeVisible = false
+        @Volatile private var isAppVisible = false
         private var instance: MusicListenerService? = null
 
         private var blockedPackages: Set<String> = emptySet()
         private var allowedPackages: Set<String> = emptySet()
+
+        private fun isAnyConsumerVisible(): Boolean = isHomeVisible || isAppVisible
 
         fun setHomeState(visible: Boolean) {
             isHomeVisible = visible
             if (visible) {
                 instance?.reloadPreferences()
                 instance?.startPolling()
-            } else {
+            } else if (!isAppVisible) {
+                instance?.stopPolling()
+            }
+        }
+
+        fun setAppVisible(visible: Boolean) {
+            isAppVisible = visible
+            if (visible) {
+                instance?.reloadPreferences()
+                instance?.startPolling()
+            } else if (!isHomeVisible) {
                 instance?.stopPolling()
             }
         }
@@ -89,19 +102,59 @@ class MusicListenerService : NotificationListenerService() {
     private lateinit var prefs: SharedPreferences
 
     private var lastNotifyKey: String = ""
+    @Volatile private var artworkGeneration = 0L
+    @Volatile private var lastProcessedTrack = ""
+    @Volatile private var lastArtworkFingerprint = 0L
+    private var pendingArtwork: Bitmap? = null
+    private var pendingTrack = ""
+    private var trackedController: android.media.session.MediaController? = null
+    private var sessionsListenerRegistered = false
+    private fun trackKey() = "$currentPackageName|$currentTitle|$currentArtist|$currentAlbum"
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "blocked_apps" || key == "allowed_apps" || key == null) {
+            reloadPreferences()
+        }
+    }
+
+    private val controllerCallback = object : android.media.session.MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            if (!isAnyConsumerVisible()) return
+            checkMediaSession()
+        }
+
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            if (!isAnyConsumerVisible()) return
+            checkMediaSession()
+        }
+    }
+
+    private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener {
+        if (!isAnyConsumerVisible()) return@OnActiveSessionsChangedListener
+        checkMediaSession()
+    }
 
     private val pollRunner = object : Runnable {
         override fun run() {
-            if (!isHomeVisible) return
+            if (!isAnyConsumerVisible()) return
             if (!checkMediaSession()) checkActiveNotifications()
-            handler.postDelayed(this, 1000)
+            // Event callbacks handle instant track/play changes; polling is only a light safety net.
+            handler.postDelayed(this, 4000L)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences("diffuse_prefs", Context.MODE_PRIVATE)
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         reloadPreferences()
+    }
+
+    override fun onDestroy() {
+        runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefsListener) }
+        detachSessionListeners()
+        bitmapExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     fun reloadPreferences() {
@@ -113,14 +166,49 @@ class MusicListenerService : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         reloadPreferences()
-        if (isHomeVisible) startPolling()
-        forceCheck()
+        attachSessionListeners()
+        if (isAnyConsumerVisible()) {
+            startPolling()
+            forceCheck()
+        }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         instance = null
+        detachSessionListeners()
         stopPolling()
+    }
+
+    private fun attachSessionListeners() {
+        if (sessionsListenerRegistered) return
+        runCatching {
+            val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val component = ComponentName(this, MusicListenerService::class.java)
+            manager.addOnActiveSessionsChangedListener(activeSessionsListener, component, handler)
+            sessionsListenerRegistered = true
+        }
+    }
+
+    private fun detachSessionListeners() {
+        runCatching { trackedController?.unregisterCallback(controllerCallback) }
+        trackedController = null
+        if (sessionsListenerRegistered) {
+            runCatching {
+                val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+                manager.removeOnActiveSessionsChangedListener(activeSessionsListener)
+            }
+            sessionsListenerRegistered = false
+        }
+    }
+
+    private fun trackController(controller: android.media.session.MediaController?) {
+        if (trackedController?.sessionToken == controller?.sessionToken) return
+        runCatching { trackedController?.unregisterCallback(controllerCallback) }
+        trackedController = controller
+        if (controller != null) {
+            runCatching { controller.registerCallback(controllerCallback, handler) }
+        }
     }
 
     fun startPolling() {
@@ -197,12 +285,16 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        reloadPreferences()
-
-        if (sbn == null) return
+        if (sbn == null || !isAnyConsumerVisible()) return
         if (!isPackageAllowed(sbn.packageName)) return
 
-        if (isHomeVisible) sendBroadcast(Intent(ACTION_SURGE).setPackage(packageName))
+        // Ignore unrelated chat/system notifications so we don't wake Binder IPC on every ping.
+        val notification = sbn.notification ?: return
+        val extras = notification.extras
+        val isMediaNotification = notification.category == android.app.Notification.CATEGORY_TRANSPORT ||
+            extras.containsKey(android.app.Notification.EXTRA_MEDIA_SESSION) ||
+            sbn.packageName == currentPackageName
+        if (!isMediaNotification) return
 
         try {
             // MediaSession is preferred
@@ -229,10 +321,13 @@ class MusicListenerService : NotificationListenerService() {
         try {
             val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val component = ComponentName(this, MusicListenerService::class.java)
-            val controllers = manager.getActiveSessions(component)
+            val controllers = manager.getActiveSessions(component).sortedByDescending {
+                it.playbackState?.state == PlaybackState.STATE_PLAYING
+            }
 
             for (controller in controllers) {
                 if (!isPackageAllowed(controller.packageName)) continue
+                trackController(controller)
 
                 val pkg = controller.packageName
                 val state = controller.playbackState?.state ?: PlaybackState.STATE_NONE
@@ -275,7 +370,10 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     private fun checkNotificationExtras(sbn: StatusBarNotification?) {
-        val extras = sbn?.notification?.extras ?: return
+        val notification = sbn?.notification ?: return
+        val extras = notification.extras
+        if (notification.category != android.app.Notification.CATEGORY_TRANSPORT &&
+            !extras.containsKey(android.app.Notification.EXTRA_MEDIA_SESSION)) return
         val pkg = sbn.packageName
 
         val title = extras.getString("android.title") ?: ""
@@ -306,61 +404,90 @@ class MusicListenerService : NotificationListenerService() {
         }
     }
 
+    private fun fastBitmapFingerprint(bitmap: Bitmap): Long {
+        if (bitmap.isRecycled || bitmap.config == Bitmap.Config.HARDWARE) return 0L
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return 0L
+        var hash = (w.toLong() shl 32) xor h.toLong()
+        for (gy in 0 until 4) {
+            val y = ((gy * 2 + 1) * h) / 8
+            for (gx in 0 until 4) {
+                val x = ((gx * 2 + 1) * w) / 8
+                hash = hash * 31L + bitmap.getPixel(x.coerceIn(0, w - 1), y.coerceIn(0, h - 1)).toLong()
+            }
+        }
+        return hash
+    }
+
     private fun processBitmapFast(original: Bitmap) {
+        val track = trackKey()
+        if (pendingArtwork === original && pendingTrack == track) return
+        // Fast-path check before spawning executor work: Binder unparcels a new Bitmap instance on
+        // every session poll, so reference equality misses even when the cover art hasn't changed.
+        val quickFp = fastBitmapFingerprint(original)
+        if (quickFp != 0L && quickFp == lastArtworkFingerprint && track == lastProcessedTrack &&
+            currentAlbumArt?.isRecycled == false
+        ) {
+            pendingArtwork = original
+            pendingTrack = track
+            return
+        }
+        pendingArtwork = original
+        pendingTrack = track
+        val generation = ++artworkGeneration
         bitmapExecutor.execute {
+            var artBitmap: Bitmap? = null
             try {
-                var workableBitmap = original
-                if (original.config == Bitmap.Config.HARDWARE) {
-                    workableBitmap = original.copy(Bitmap.Config.ARGB_8888, false)
-                }
-
-                val artBitmap = Bitmap.createScaledBitmap(workableBitmap, 1200, 1200, false)
-
-                if (currentAlbumArt != null && currentAlbumArt!!.sameAs(artBitmap)) {
-                    if (artBitmap != currentAlbumArt) artBitmap.recycle()
+                if (generation != artworkGeneration) return@execute
+                val working = if (original.config == Bitmap.Config.HARDWARE) original.copy(Bitmap.Config.ARGB_8888, false) else original
+                val fp = if (quickFp != 0L) quickFp else fastBitmapFingerprint(working)
+                if (fp != 0L && fp == lastArtworkFingerprint && track == lastProcessedTrack &&
+                    currentAlbumArt?.isRecycled == false
+                ) {
+                    if (working !== original) working.recycle()
                     return@execute
                 }
-
-                currentAlbumArt = artBitmap
-                notifyMetadataChangedIfNeeded()
-
-                val colorBitmap = Bitmap.createScaledBitmap(artBitmap, 100, 100, false)
-
-                Palette.from(colorBitmap)
-                    .maximumColorCount(24)
-                    .generate { palette ->
-                        if (palette != null) {
-                            val swatches = palette.swatches
-
-                            val bestSwatches = swatches.filter { swatch ->
-                                val hsl = swatch.hsl
-                                val isColor = hsl[1] > 0.25f
-                                val notTooDark = hsl[2] > 0.15f
-                                val notTooLight = hsl[2] < 0.85f
-                                isColor && notTooDark && notTooLight
-                            }.sortedByDescending { it.population }
-
-                            val primarySwatch = bestSwatches.firstOrNull() ?: palette.dominantSwatch
-                            val primaryColor = primarySwatch?.rgb ?: Color.DKGRAY
-
-                            val finalColors = mutableListOf<Int>()
-                            finalColors.add(primaryColor)
-                            finalColors.add(palette.getLightVibrantColor(manipulateColor(primaryColor, 1.3f)))
-                            finalColors.add(palette.getDarkVibrantColor(manipulateColor(primaryColor, 0.7f)))
-                            val secondarySwatch = bestSwatches.firstOrNull { it != primarySwatch }
-                            finalColors.add(secondarySwatch?.rgb ?: manipulateColor(primaryColor, 0.9f))
-                            finalColors.add(palette.getMutedColor(Color.rgb(40, 40, 40)))
-
-                            val distinctColors = finalColors.distinct().toMutableList()
-                            while (distinctColors.size < 5) distinctColors.add(distinctColors[0])
-
-                            if (currentColors != distinctColors) {
-                                currentColors = distinctColors
-                                notifyMetadataChangedIfNeeded()
-                            }
-                        }
+                val targetSize = maxOf(working.width, working.height).coerceIn(256, 960)
+                artBitmap = Bitmap.createScaledBitmap(working, targetSize, targetSize, true)
+                if (working !== original && working !== artBitmap) working.recycle()
+                val published = artBitmap
+                if (currentAlbumArt?.sameAs(published) == true) {
+                    lastArtworkFingerprint = fp
+                    lastProcessedTrack = track
+                    if (published !== currentAlbumArt) published.recycle()
+                    return@execute
+                }
+                val colorBitmap = Bitmap.createScaledBitmap(published, 100, 100, true)
+                val palette = Palette.from(colorBitmap).maximumColorCount(24).generate()
+                colorBitmap.recycle()
+                val swatches = palette.swatches.filter {
+                    it.hsl[1] > 0.25f && it.hsl[2] > 0.15f && it.hsl[2] < 0.85f
+                }.sortedByDescending { it.population }
+                val primary = swatches.firstOrNull() ?: palette.dominantSwatch
+                val color = primary?.rgb ?: Color.DKGRAY
+                val colors = listOf(
+                    color,
+                    palette.getLightVibrantColor(manipulateColor(color, 1.3f)),
+                    palette.getDarkVibrantColor(manipulateColor(color, 0.7f)),
+                    swatches.firstOrNull { it != primary }?.rgb ?: manipulateColor(color, 0.9f),
+                    palette.getMutedColor(Color.rgb(40, 40, 40))
+                ).distinct().toMutableList()
+                while (colors.size < 5) colors.add(colors[0])
+                handler.post {
+                    if (generation != artworkGeneration || track != trackKey()) {
+                        if (published !== currentAlbumArt) published.recycle()
+                        return@post
                     }
+                    lastArtworkFingerprint = fp
+                    lastProcessedTrack = track
+                    currentColors = colors
+                    currentAlbumArt = published
+                    notifyMetadataChangedIfNeeded()
+                    android.util.Log.d("DiffuseTransition", "artwork ready generation=$generation track=$currentTitle")
+                }
             } catch (e: Exception) {
+                if (artBitmap !== currentAlbumArt) artBitmap?.recycle()
                 e.printStackTrace()
             }
         }

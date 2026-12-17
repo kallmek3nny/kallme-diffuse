@@ -1,0 +1,981 @@
+package com.gushypushy.diffusereborn
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Catalog of GPU AGSL shader renderer styles for Diffuse Reborn.
+ *
+ * Every style declares the exact same uniform contract so switching styles live in Settings or
+ * restoring a preset simply recompiles the [android.graphics.RuntimeShader] and reuses the shared
+ * RGBA_F16 blurred album-art field, track crossfade, audio pulse, and color-tuning pipeline.
+ */
+enum class RenderStyle(
+    val prefValue: String,
+    val pillLabel: String,
+    val subtitle: String,
+    val description: String,
+    val swatchStart: Int,
+    val swatchEnd: Int,
+    private val shaderSource: String
+) {
+    OG_DIFFUSE(
+        prefValue = "OG Diffuse",
+        pillLabel = "OG DIFFUSE",
+        subtitle = "Original FBM wash",
+        description = "Faithful blurred album wash gently reshaped by animated FBM noise.",
+        swatchStart = 0xFF6B8EF7.toInt(),
+        swatchEnd = 0xFF9C6BF5.toInt(),
+        shaderSource = OG_DIFFUSE_AGSL
+    ),
+    MESH_AURA(
+        prefValue = "Mesh Aura",
+        pillLabel = "MESH AURA",
+        subtitle = "Luminous color mesh",
+        description = "Orbiting chromatic light pools that melt together like backlit silk.",
+        swatchStart = 0xFFFF6EA8.toInt(),
+        swatchEnd = 0xFF56C6FF.toInt(),
+        shaderSource = SHARED_HEADER + MESH_AURA_MAIN
+    ),
+    LIQUID_GLASS(
+        prefValue = "Liquid Glass",
+        pillLabel = "LIQUID GLASS",
+        subtitle = "Refractive optics",
+        description = "Sculpted molten glass swells with subtle chromatic dispersion and sheen.",
+        swatchStart = 0xFF7BE8FF.toInt(),
+        swatchEnd = 0xFF7B8BFF.toInt(),
+        shaderSource = SHARED_HEADER + LIQUID_GLASS_MAIN
+    ),
+    AURORA_SILK(
+        prefValue = "Aurora Silk",
+        pillLabel = "AURORA SILK",
+        subtitle = "Northern curtains",
+        description = "Flowing satin aurora ribbons drifting across deep OLED velvet folds.",
+        swatchStart = 0xFF39E6B8.toInt(),
+        swatchEnd = 0xFF7D5CFF.toInt(),
+        shaderSource = SHARED_HEADER + AURORA_SILK_MAIN
+    ),
+    FLUTED_GLASS(
+        prefValue = "Fluted Glass",
+        pillLabel = "FLUTED GLASS",
+        subtitle = "Reeded glass ribs",
+        description = "Architectural vertical glass flutes refracting drifting album light.",
+        swatchStart = 0xFFB8D4FF.toInt(),
+        swatchEnd = 0xFF4F6FA8.toInt(),
+        shaderSource = SHARED_HEADER + FLUTED_GLASS_MAIN
+    ),
+    MOLTEN_MARBLE(
+        prefValue = "Molten Marble",
+        pillLabel = "MOLTEN MARBLE",
+        subtitle = "Marbled ink folds",
+        description = "Suminagashi fluid-acrylic swirls traced with luminous mineral veins.",
+        swatchStart = 0xFFF2A65A.toInt(),
+        swatchEnd = 0xFF9C4A7A.toInt(),
+        shaderSource = SHARED_HEADER + MOLTEN_MARBLE_MAIN
+    ),
+    PRISM_RIPPLES(
+        prefValue = "Prism Ripples",
+        pillLabel = "PRISM RIPPLES",
+        subtitle = "Resonant waves",
+        description = "Interfering concentric liquid waves glistening with prismatic crests.",
+        swatchStart = 0xFF4BE2FF.toInt(),
+        swatchEnd = 0xFFFF7BD5.toInt(),
+        shaderSource = SHARED_HEADER + PRISM_RIPPLES_MAIN
+    ),
+    CAUSTICS(
+        prefValue = "Caustics",
+        pillLabel = "CAUSTICS",
+        subtitle = "Sunlit water webs",
+        description = "Dual-layer Voronoi underwater light webs dancing over crystal pools.",
+        swatchStart = 0xFF4EF0E0.toInt(),
+        swatchEnd = 0xFF3A82F6.toInt(),
+        shaderSource = SHARED_HEADER + CAUSTICS_MAIN
+    ),
+    SOLAR_ECLIPSE(
+        prefValue = "Solar Eclipse",
+        pillLabel = "SOLAR ECLIPSE",
+        subtitle = "OLED dark corona",
+        description = "Glowing album-colored corona ring and flares around a dark velvet core.",
+        swatchStart = 0xFFFF8F52.toInt(),
+        swatchEnd = 0xFF282040.toInt(),
+        shaderSource = SHARED_HEADER + SOLAR_ECLIPSE_MAIN
+    ),
+    SILK_CONTOURS(
+        prefValue = "Silk Contours",
+        pillLabel = "SILK CONTOURS",
+        subtitle = "Topographic relief",
+        description = "Layered elevation terraces traced by silky luminous contour filaments.",
+        swatchStart = 0xFFA68BFF.toInt(),
+        swatchEnd = 0xFF43C6AC.toInt(),
+        shaderSource = SHARED_HEADER + SILK_CONTOURS_MAIN
+    );
+
+    /**
+     * Produces the final AGSL source with compile-time FBM loop bounds and noise constants baked in.
+     * Always formats floats with [Locale.US] so European locales never inject decimal commas.
+     */
+    fun buildAgsl(noiseLayers: Int, persistence: Float, frequency: Float): String {
+        val layers = noiseLayers.coerceIn(1, 5)
+        val persistStr = String.format(Locale.US, "%.4f", persistence.coerceIn(0.05f, 0.95f))
+        val freqStr = String.format(Locale.US, "%.4f", frequency.coerceIn(0.5f, 4.0f))
+        return shaderSource
+            .replace("NOISE_LAYERS", layers.toString())
+            .replace("NOISE_PERSISTENCE", persistStr)
+            .replace("NOISE_FREQUENCY", freqStr)
+    }
+
+    /**
+     * Lightweight Canvas stylization drawn over the blurred field on API < 33 devices (or if
+     * hardware RuntimeShader is unavailable), so every style still has a distinct visual identity.
+     */
+    fun drawCanvasFallbackAccent(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        clock: Float,
+        pulse: Float,
+        colors: List<Int>,
+        paint: Paint,
+        path: Path
+    ) {
+        if (this == OG_DIFFUSE) return
+        val resolved = DiffuseFieldBuilder.resolveDisplayColors(colors)
+        val c0 = resolved.getOrElse(0) { Color.rgb(90, 140, 240) }
+        val c1 = resolved.getOrElse(1) { c0 }
+        val c2 = resolved.getOrElse(2) { c1 }
+        val minDim = min(w, h)
+        val diag = hypot(w.toDouble(), h.toDouble()).toFloat()
+
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.isDither = true
+
+        when (this) {
+            MESH_AURA -> {
+                val glowR = diag * (0.48f + pulse * 0.08f)
+                val gx = w * (0.5f + sin(clock * 0.45f) * 0.22f)
+                val gy = h * (0.42f + cos(clock * 0.35f) * 0.20f)
+                paint.shader = RadialGradient(
+                    gx, gy, glowR,
+                    intArrayOf(withAlpha(c1, 130), withAlpha(c2, 55), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+            LIQUID_GLASS -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = (minDim * 0.016f).coerceIn(4f, 18f)
+                paint.shader = LinearGradient(
+                    0f, 0f, w, h,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(115, 255, 255, 255), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                for (i in 0 until 2) {
+                    val y = h * (0.28f + i * 0.42f) + sin(clock * 0.5f + i) * h * 0.05f
+                    path.reset()
+                    path.moveTo(-w * 0.1f, y)
+                    path.cubicTo(w * 0.25f, y - h * 0.10f, w * 0.72f, y + h * 0.11f, w * 1.1f, y - h * 0.03f)
+                    canvas.drawPath(path, paint)
+                }
+            }
+            AURORA_SILK -> {
+                paint.color = Color.argb(95, 6, 8, 16)
+                canvas.drawRect(0f, 0f, w, h, paint)
+                for (i in 0 until 3) {
+                    val x = w * (0.22f + i * 0.28f) + sin(clock * 0.6f + i * 1.6f) * w * 0.08f
+                    val col = if (i % 2 == 0) c1 else c2
+                    paint.shader = LinearGradient(
+                        x - w * 0.18f, 0f, x + w * 0.18f, h * 0.3f,
+                        intArrayOf(Color.TRANSPARENT, withAlpha(col, 110), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, w, h, paint)
+                }
+            }
+            FLUTED_GLASS -> {
+                val ribs = 16
+                val ribW = w / ribs
+                for (i in 0 until ribs) {
+                    val left = i * ribW
+                    paint.shader = LinearGradient(
+                        left, 0f, left + ribW, 0f,
+                        intArrayOf(
+                            Color.argb(54, 0, 0, 0),
+                            Color.argb(46, 255, 255, 255),
+                            Color.TRANSPARENT,
+                            Color.argb(44, 0, 0, 0)
+                        ),
+                        floatArrayOf(0f, 0.28f, 0.68f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(left, 0f, left + ribW, h, paint)
+                }
+            }
+            MOLTEN_MARBLE -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = (minDim * 0.008f).coerceIn(2f, 10f)
+                paint.color = withAlpha(Color.WHITE, 64)
+                for (i in 0 until 5) {
+                    val y = h * (0.14f + i * 0.18f)
+                    path.reset()
+                    path.moveTo(-w * 0.1f, y)
+                    path.cubicTo(
+                        w * 0.30f, y + sin(clock * 0.6f + i) * h * 0.12f,
+                        w * 0.70f, y - cos(clock * 0.5f + i) * h * 0.12f,
+                        w * 1.1f, y
+                    )
+                    canvas.drawPath(path, paint)
+                }
+            }
+            PRISM_RIPPLES -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = (minDim * 0.007f).coerceIn(2f, 8f)
+                val cx = w * (0.5f + sin(clock * 0.35f) * 0.14f)
+                val cy = h * (0.5f + cos(clock * 0.28f) * 0.14f)
+                for (i in 0 until 6) {
+                    val r = ((i * 0.16f + (clock * 0.12f) % 0.16f) * diag).coerceAtLeast(8f)
+                    paint.color = withAlpha(if (i % 2 == 0) c1 else Color.WHITE, (72 - i * 9).coerceAtLeast(16))
+                    canvas.drawCircle(cx, cy, r, paint)
+                }
+            }
+            CAUSTICS -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = (minDim * 0.005f).coerceIn(1.5f, 6f)
+                paint.color = withAlpha(Color.WHITE, 58)
+                for (i in 0 until 7) {
+                    val cx = w * ((i * 0.29f + sin(clock * 0.3f + i) * 0.08f) % 1f)
+                    val cy = h * ((i * 0.19f + cos(clock * 0.25f + i) * 0.07f) % 1f)
+                    canvas.drawCircle(cx, cy, minDim * (0.14f + (i % 3) * 0.05f), paint)
+                }
+            }
+            SOLAR_ECLIPSE -> {
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val r = minDim * (0.28f + pulse * 0.04f)
+                paint.color = Color.argb(175, 4, 4, 10)
+                canvas.drawRect(0f, 0f, w, h, paint)
+                paint.shader = RadialGradient(
+                    cx, cy, r * 2.1f,
+                    intArrayOf(
+                        Color.argb(235, 4, 4, 10),
+                        Color.argb(235, 4, 4, 10),
+                        withAlpha(c1, 225),
+                        withAlpha(c0, 95),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.44f, 0.50f, 0.68f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, r * 2.1f, paint)
+            }
+            SILK_CONTOURS -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = (minDim * 0.0045f).coerceIn(1.5f, 5f)
+                paint.color = withAlpha(Color.WHITE, 66)
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                for (i in 1..6) {
+                    val rx = minDim * (0.10f * i)
+                    val ry = rx * (1.25f + sin(clock * 0.4f + i) * 0.15f)
+                    canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, paint)
+                }
+            }
+            OG_DIFFUSE -> Unit
+        }
+        paint.shader = null
+    }
+
+    companion object {
+        const val PREF_KEY = "render_mode_name"
+
+        fun fromPreference(value: String?): RenderStyle {
+            if (value.isNullOrBlank()) return OG_DIFFUSE
+            val normalized = value.trim()
+            if (normalized.equals("Classic (OG Diffuse)", ignoreCase = true)) {
+                return OG_DIFFUSE
+            }
+            return entries.firstOrNull {
+                it.prefValue.equals(normalized, ignoreCase = true) ||
+                    it.name.equals(normalized, ignoreCase = true)
+            } ?: OG_DIFFUSE
+        }
+
+        fun next(current: RenderStyle): RenderStyle {
+            val all = entries
+            return all[(current.ordinal + 1) % all.size]
+        }
+
+        fun previous(current: RenderStyle): RenderStyle {
+            val all = entries
+            return all[(current.ordinal - 1 + all.size) % all.size]
+        }
+
+        @androidx.annotation.RequiresApi(33)
+        fun setStaticPrecomputedUniforms(
+            shader: android.graphics.RuntimeShader,
+            w: Float,
+            h: Float,
+            stretch: Float
+        ) {
+            val minDim = min(w, h).coerceAtLeast(1f)
+            val s = stretch.coerceAtLeast(0.05f)
+            shader.setFloatUniform("halfRes", w * 0.5f, h * 0.5f)
+            shader.setFloatUniform("uvScale", s / minDim, 1f / (s * minDim))
+        }
+
+        @androidx.annotation.RequiresApi(33)
+        fun setFramePrecomputedUniforms(shader: android.graphics.RuntimeShader, t: Float) {
+            shader.setFloatUniform("animA", sin(t * 0.31f), cos(t * 0.23f), sin(t * 0.29f), cos(t * 0.27f))
+            shader.setFloatUniform("animB", sin(t * 0.25f), cos(t * 0.21f), sin(t * 0.24f), cos(t * 0.19f))
+            shader.setFloatUniform("animC", sin(t * 0.18f + 1.2f), cos(t * 0.22f + 0.7f), sin(t * 0.28f), cos(t * 0.22f))
+        }
+
+        private fun withAlpha(color: Int, alpha: Int): Int {
+            return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+        }
+    }
+}
+
+// --- EXACT ORIGINAL OG DIFFUSE SHADER (preserved verbatim) ---
+private const val OG_DIFFUSE_AGSL = """
+    uniform shader field;
+    uniform shader fieldOld;
+    uniform float fieldMix;
+    uniform float2 resolution;
+    uniform float2 fieldRes;
+    uniform float timeScaled;
+    uniform float scale;
+    uniform float border;
+    uniform float turbulence;
+    const float persistence = NOISE_PERSISTENCE;
+    const float frequency = NOISE_FREQUENCY;
+    uniform float2 rotation;
+    uniform float stretch;
+    uniform float2 travel;
+    uniform float morph;
+    uniform float clockCos;
+    uniform float offsetX;
+    uniform float offsetY;
+    uniform float contrast;
+    uniform float2 halfRes;
+    uniform float2 uvScale;
+    uniform float4 animA;
+    uniform float4 animB;
+    uniform float4 animC;
+
+    float random(float2 st) {
+        return fract(sin(dot(st, float2(12.9898, 78.233))) * 43758.5453);
+    }
+
+    float noise(float2 st) {
+        float2 i = floor(st);
+        float2 f = fract(st);
+        float a = random(i);
+        float b = random(i + float2(1.0, 0.0));
+        float c = random(i + float2(0.0, 1.0));
+        float d = random(i + float2(1.0, 1.0));
+        float2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+
+    const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
+
+    float fbm(float2 st) {
+        float v = 0.0;
+        float a = 0.5;
+        float2 shift = st * 0.5;
+        float2x2 rotFreq = FBM_ROT * frequency;
+        for (int i = 0; i < NOISE_LAYERS; ++i) {
+            v += a * noise(st);
+            st = rotFreq * st + shift;
+            a *= persistence;
+        }
+        return v;
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 uv = fragCoord / resolution;
+        if (resolution.x > resolution.y) {
+            uv.x = uv.x * (resolution.x / resolution.y);
+        } else {
+            uv.y = uv.y / (resolution.x / resolution.y);
+        }
+        uv = (uv - 0.5) * float2(stretch, 1.0 / stretch) + 0.5;
+        float2 velocity = travel;
+        uv += velocity;
+        float t = timeScaled * morph;
+        float2 q = float2(fbm(uv + float2(t * 0.1, clockCos)),
+                          fbm(uv + float2(t * 0.1, t)));
+        float2 r = float2(fbm(0.5 * uv + 2.0 * q * turbulence + float2(t * 0.05, 0.0)),
+                          fbm(0.5 * uv + 2.0 * q * turbulence + float2(t * 0.1, 0.0)));
+        r -= 0.5;
+        r = float2(rotation.x * r.x - rotation.y * r.y, rotation.y * r.x + rotation.x * r.y) + 0.5;
+        r = (r - float2(0.5, 0.5)) * (scale + border) + float2(0.5, 0.5);
+        float2 tc = clamp(r + float2(offsetX, offsetY), 0.0, 1.0) * fieldRes;
+        half4 col = field.eval(tc);
+
+        if (fieldMix < 0.999) {
+            half4 prev = fieldOld.eval(tc);
+            col = mix(prev, col, half(fieldMix));
+        }
+
+        float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+        float d = (n - 0.5) / 255.0;
+        return half4(clamp((float3(col.rgb) - 0.5) * contrast + 0.5 + float3(d), 0.0, 1.0), 1.0);
+    }
+"""
+
+// --- SHARED AGSL HEADER FOR ALL NEW STYLES ---
+private const val SHARED_HEADER = """
+    uniform shader field;
+    uniform shader fieldOld;
+    uniform float fieldMix;
+    uniform float2 resolution;
+    uniform float2 fieldRes;
+    uniform float timeScaled;
+    uniform float scale;
+    uniform float border;
+    uniform float turbulence;
+    const float persistence = NOISE_PERSISTENCE;
+    const float frequency = NOISE_FREQUENCY;
+    uniform float2 rotation;
+    uniform float stretch;
+    uniform float2 travel;
+    uniform float morph;
+    uniform float clockCos;
+    uniform float offsetX;
+    uniform float offsetY;
+    uniform float contrast;
+    uniform float2 halfRes;
+    uniform float2 uvScale;
+    uniform float4 animA;
+    uniform float4 animB;
+    uniform float4 animC;
+
+    // Trig-free FMA polynomial hash avoids SFU sin() stalls on mobile GPUs while keeping
+    // identical smooth FBM value-noise distribution across all 9 new styles.
+    float random(float2 st) {
+        float3 p3 = fract(float3(st.x, st.y, st.x) * 0.1031);
+        p3 += dot(p3, float3(p3.y, p3.z, p3.x) + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+
+    float pow2(float x) { return x * x; }
+    float pow3(float x) { return x * x * x; }
+    float pow16(float x) {
+        float x2 = x * x;
+        float x4 = x2 * x2;
+        float x8 = x4 * x4;
+        return x8 * x8;
+    }
+
+    // Vectorized 4-corner SIMD polynomial hash eliminates per-corner sin() SFU stalls and runs
+    // all 4 lattice corners in parallel float4 ALU lanes across all 9 new styles.
+    float noise(float2 st) {
+        float2 i = floor(st);
+        float2 f = fract(st);
+        float4 x = float4(i.x, i.x + 1.0, i.x, i.x + 1.0);
+        float4 y = float4(i.y, i.y, i.y + 1.0, i.y + 1.0);
+        float4 p = fract(x * 0.1031) + fract(y * 0.1618034);
+        float4 q = fract(x * 0.0973 + y * 0.1319);
+        float4 r = p * (q + 33.33) + q * 19.19;
+        float4 h = fract(r * (p + q + 0.5));
+        float2 u = f * f * (3.0 - 2.0 * f);
+        float2 m = mix(float2(h.x, h.z), float2(h.y, h.w), u.x);
+        return mix(m.x, m.y, u.y);
+    }
+
+    const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
+
+    float fbm(float2 st) {
+        float v = 0.0;
+        float a = 0.5;
+        float2 shift = st * 0.5;
+        float2x2 rotFreq = FBM_ROT * frequency;
+        for (int i = 0; i < NOISE_LAYERS; ++i) {
+            v += a * noise(st);
+            st = rotFreq * st + shift;
+            a *= persistence;
+        }
+        return v;
+    }
+
+    float2 rotVec(float2 v) {
+        return float2(rotation.x * v.x - rotation.y * v.y,
+                      rotation.y * v.x + rotation.x * v.y);
+    }
+
+    float2 centeredUv(float2 fragCoord) {
+        float2 p = (fragCoord - halfRes) * uvScale;
+        return rotVec(p);
+    }
+
+    float3 sampleField(float2 uv) {
+        float2 tc = clamp(uv + float2(offsetX, offsetY), 0.0, 1.0) * fieldRes;
+        half4 col = field.eval(tc);
+        if (fieldMix < 0.999) {
+            half4 prev = fieldOld.eval(tc);
+            col = mix(prev, col, half(fieldMix));
+        }
+        return float3(col.rgb);
+    }
+
+    float3 boostSat(float3 c, float amount) {
+        float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+        return clamp(mix(float3(luma, luma, luma), c, amount), 0.0, 1.0);
+    }
+
+    float3 screenBlend(float3 base, float3 light) {
+        float3 b = clamp(base, 0.0, 1.0);
+        float3 l = clamp(light, 0.0, 1.0);
+        return float3(1.0, 1.0, 1.0) - (float3(1.0, 1.0, 1.0) - b) * (float3(1.0, 1.0, 1.0) - l);
+    }
+
+    half4 finishColor(float3 rgb, float2 fragCoord) {
+        float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+        float d = (n - 0.5) / 255.0;
+        float3 outRgb = (rgb - 0.5) * contrast + 0.5 + float3(d, d, d);
+        return half4(clamp(outRgb, 0.0, 1.0), 1.0);
+    }
+"""
+
+// --- 2. MESH AURA: luminous orbital chromatic mesh gradient ---
+private const val MESH_AURA_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float2 q = float2(
+            fbm(p * 1.15 + travel + float2(t * 0.14, clockCos * 0.35)),
+            fbm(p * 1.15 + travel + float2(-t * 0.11, t * 0.16) + float2(3.7, 1.9))
+        );
+        float2 wp = p + (q - 0.5) * (0.28 * turb);
+
+        float2 a0 = float2(-0.34 + animA.x * 0.24, -0.58 + animA.y * 0.28);
+        float2 a1 = float2( 0.36 + animA.w * 0.22, -0.34 + animA.z * 0.30);
+        float2 a2 = float2(-0.30 + animB.y * 0.26,  0.48 + animB.x * 0.30);
+        float2 a3 = float2( 0.34 + animB.z * 0.24,  0.60 + animB.w * 0.26);
+        float2 a4 = float2(animC.x * 0.26, animC.y * 0.32);
+
+        float2 qOff = (q - 0.5) * 0.12;
+        float3 c0 = boostSat(sampleField(float2(0.18, 0.20) + qOff), 1.24);
+        float3 c1 = boostSat(sampleField(float2(0.82, 0.22) + qOff), 1.24);
+        float3 c2 = boostSat(sampleField(float2(0.20, 0.80) + qOff), 1.24);
+        float3 c3 = boostSat(sampleField(float2(0.80, 0.78) + qOff), 1.24);
+        float3 c4 = boostSat(sampleField(float2(0.50, 0.50) + qOff * 1.3), 1.30);
+
+        float spread = clamp(1.45 + scale * 1.15 - border * 0.35, 0.9, 4.0);
+        float w0 = exp(-dot(wp - a0, wp - a0) * spread);
+        float w1 = exp(-dot(wp - a1, wp - a1) * spread);
+        float w2 = exp(-dot(wp - a2, wp - a2) * spread);
+        float w3 = exp(-dot(wp - a3, wp - a3) * spread);
+        float w4 = exp(-dot(wp - a4, wp - a4) * (spread * 0.88)) * (1.15 + border * 0.55);
+
+        float wSum = max(w0 + w1 + w2 + w3 + w4, 0.0001);
+        float3 meshCol = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / wSum;
+
+        float3 baseCol = boostSat(
+            sampleField(p * (0.42 * (scale + border * 0.2)) + float2(0.5, 0.5) + (q - 0.5) * 0.35),
+            1.12
+        );
+        float3 col = mix(meshCol, baseCol, 0.24);
+
+        float aura = exp(-dot(wp - a4, wp - a4) * 2.2) * (0.14 + border * 0.18);
+        float falloff = 0.86 + 0.14 * exp(-dot(p, p) * 0.45);
+        col = screenBlend(col * falloff, c4 * aura);
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 3. LIQUID GLASS: refractive molten glass with chromatic dispersion & sheen ---
+private const val LIQUID_GLASS_MAIN = """
+    float glassHeight(float2 p, float t, float turb) {
+        float n = fbm(p * 1.35 + float2(t * 0.14, clockCos * 0.30));
+        float wave = sin(p.x * 3.1 + t * 0.55 + n * 3.2 * turb) *
+                     cos(p.y * 2.7 - t * 0.44 + n * 2.6 * turb);
+        return n * 0.65 + (0.5 + 0.5 * wave) * 0.35;
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float2 gp = p * (0.95 + scale * 0.45) + travel;
+        float eps = 0.022;
+        float hC = glassHeight(gp, t, turb);
+        float hR = glassHeight(gp + float2(eps, 0.0), t, turb);
+        float hU = glassHeight(gp + float2(0.0, eps), t, turb);
+
+        float2 grad = float2(hR - hC, hU - hC) / eps;
+        float3 N = normalize(float3(-grad.x * 0.38, -grad.y * 0.38, 1.0));
+
+        float2 baseUv = p * (0.46 * (scale + border * 0.35)) + float2(0.5, 0.5) +
+                        float2(animC.x, animC.y) * 0.06;
+        float refractAmt = 0.22 + 0.12 * turb + border * 0.12;
+        float rCh = sampleField(baseUv + N.xy * (refractAmt * 1.18)).r;
+        float gCh = sampleField(baseUv + N.xy * refractAmt).g;
+        float bCh = sampleField(baseUv + N.xy * (refractAmt * 0.82)).b;
+        float3 refracted = boostSat(float3(rCh, gCh, bCh), 1.14);
+
+        float3 L1 = normalize(float3(-0.42 + animC.z * 0.26, -0.52 + animC.w * 0.22, 0.74));
+        float3 L2 = normalize(float3( 0.50 + animB.w * 0.18,  0.44 + animB.z * 0.18, 0.68));
+        float3 V = float3(0.0, 0.0, 1.0);
+        float3 H1 = normalize(L1 + V);
+        float3 H2 = normalize(L2 + V);
+
+        float nh1 = max(dot(N, H1), 0.0);
+        float nh1_2 = nh1 * nh1;
+        float nh1_4 = nh1_2 * nh1_2;
+        float nh1_8 = nh1_4 * nh1_4;
+        float spec1 = (nh1_8 * nh1_8) * nh1_4 * nh1_2;
+        float sheen = nh1_4 * sqrt(max(nh1, 0.0));
+
+        float nh2 = max(dot(N, H2), 0.0);
+        float nh2_2 = nh2 * nh2;
+        float nh2_4 = nh2_2 * nh2_2;
+        float spec2 = (nh2_4 * nh2_4) * nh2_4 * nh2_2;
+        float fresnel = pow2(max(1.0 - max(N.z, 0.0), 0.0));
+
+        float depthShade = clamp(0.78 + 0.26 * hC, 0.65, 1.14);
+        float3 col = refracted * depthShade;
+        float3 tintHi = mix(boostSat(refracted, 1.30), float3(1.0, 0.99, 0.98), 0.55);
+        float3 glassLight = tintHi * (
+            spec1 * (0.48 + border * 0.32) +
+            sheen * 0.10 +
+            spec2 * 0.22 +
+            fresnel * (0.28 + border * 0.22)
+        );
+        col = screenBlend(col, glassLight);
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 4. AURORA SILK: luminous flowing satin curtains over deep velvet ---
+private const val AURORA_SILK_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float2 ap = p * (0.90 + scale * 0.35) + travel;
+        float n1 = fbm(ap * float2(1.45, 0.55) + float2(t * 0.14, -t * 0.09));
+        float n2 = fbm(ap * float2(2.15, 0.85) + float2(-t * 0.10, t * 0.15) +
+                       float2(n1 * 1.35 * turb, clockCos * 0.35));
+
+        float freq = 3.2 + (1.6 - clamp(scale, 0.4, 1.6)) * 2.0;
+        float w1 = sin(ap.x * freq + n1 * 4.4 * turb + t * 0.46 + ap.y * 0.85);
+        float w2 = sin(ap.x * (freq * 1.55) - n2 * 3.8 * turb - t * 0.34 + ap.y * 1.35 + 1.8);
+        float w3 = sin(ap.x * (freq * 0.72) + (n1 + n2) * 2.5 * turb + t * 0.26 - ap.y * 0.65 + 3.4);
+
+        float r1 = pow(max(0.5 + 0.5 * w1, 0.0001), 2.5);
+        float r2 = pow(max(0.5 + 0.5 * w2, 0.0001), 3.1);
+        float r3 = pow2(0.5 + 0.5 * w3);
+        float veil = 0.68 + 0.32 * cos(p.y * 1.35 - 0.15 + n1 * 0.8);
+
+        float3 cBase = sampleField(float2(n1, n2) * (0.65 + border * 0.15) + float2(0.18, 0.18));
+        float3 cA = boostSat(sampleField(float2(0.5 + ap.x * 0.38 + (n1 - 0.5) * 0.45, 0.32 + r1 * 0.35)), 1.28);
+        float3 cB = boostSat(sampleField(float2(0.5 - ap.x * 0.34 + (n2 - 0.5) * 0.45, 0.68 - r2 * 0.35)), 1.28);
+
+        float pulse = 1.0 + border * 0.48;
+        float3 col = cBase * 0.36;
+        col = screenBlend(col, cA * (r1 * 0.62 * veil * pulse));
+        col = screenBlend(col, cB * (r2 * 0.54 * veil * pulse));
+        col = screenBlend(col, mix(cA, cB, 0.5) * (r3 * 0.32 * veil));
+
+        float crest = pow(max(r1 * r3, 0.0001), 1.6) * veil;
+        col = screenBlend(col, mix(cA, float3(1.0, 0.99, 0.97), 0.35) * (crest * (0.34 + border * 0.25)));
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 5. FLUTED GLASS: architectural cylindrical glass ribs over drifting color ---
+private const val FLUTED_GLASS_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float ribs = clamp(12.0 + (1.6 - scale) * 14.0, 9.0, 26.0);
+        float phase = fract(p.x * ribs + travel.x * 0.65);
+        float s = phase * 2.0 - 1.0;
+        float lensSlope = sin(s * 3.14159265);
+        float lensZ = sqrt(max(1.0 - s * s * 0.72, 0.08));
+
+        float2 bgPos = p * (0.72 + scale * 0.25) + travel;
+        float2 q = float2(
+            fbm(bgPos + float2(t * 0.14, clockCos * 0.35)),
+            fbm(bgPos + float2(-t * 0.11, t * 0.15) + float2(2.4, 5.1))
+        );
+        float2 baseUv = float2(0.5 + p.x * 0.44, 0.5 + p.y * 0.34) + (q - 0.5) * (0.48 * turb + 0.16);
+
+        float bend = (0.068 + 0.036 * turb + border * 0.045) * lensSlope;
+        float vWave = (lensZ - 0.72) * 0.045;
+        float rCh = sampleField(baseUv + float2(bend * 1.16, vWave)).r;
+        float gCh = sampleField(baseUv + float2(bend, vWave)).g;
+        float bCh = sampleField(baseUv + float2(bend * 0.84, vWave)).b;
+        float3 refracted = boostSat(float3(rCh, gCh, bCh), 1.12);
+
+        float bevel = 1.0 - 0.28 * smoothstep(0.76, 0.99, abs(s));
+        float specMask = pow(max(1.0 - abs(s + 0.34) * 2.35, 0.0001), 3.2);
+        float rimMask = pow3(max(1.0 - abs(s - 0.62) * 3.20, 0.0));
+        float lightMod = 0.55 + 0.45 * sin(p.y * 2.2 + q.x * 4.0 + t * 0.35);
+
+        float3 col = refracted * bevel * (0.86 + 0.18 * lensZ);
+        float3 hiTint = mix(refracted, float3(1.0, 0.99, 0.98), 0.62);
+        col = screenBlend(col, hiTint * (specMask * lightMod * (0.24 + border * 0.18) + rimMask * 0.11));
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 6. MOLTEN MARBLE: suminagashi marbled ink folds with luminous veins ---
+private const val MOLTEN_MARBLE_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.05);
+
+        float2 uv = p * (0.85 + scale * 0.45) + travel;
+        float2 q = float2(
+            fbm(uv * 1.10 + float2(t * 0.09, clockCos * 0.42)),
+            fbm(uv * 1.10 + float2(-t * 0.07, t * 0.11) + float2(4.2, 1.8))
+        );
+        float2 r = float2(
+            fbm(uv * 0.92 + 2.25 * q * turb + float2(1.7, 9.2) + float2(t * 0.06, -t * 0.05)),
+            fbm(uv * 0.92 + 2.25 * q * turb + float2(8.3, 2.8) + float2(-t * 0.05, t * 0.08))
+        );
+        float f = fbm(uv * 0.80 + 2.0 * r * turb + float2(t * 0.04, t * 0.04));
+
+        float strataPhase = (f * 4.2 + (r.x - r.y) * 1.5 + border * 0.25) * 3.14159265;
+        float wave = sin(strataPhase);
+        float fold = 0.5 + 0.5 * wave;
+        float ridge = 1.0 - abs(wave);
+        float vein = pow(max(ridge, 0.0001), 6.5);
+
+        float2 tc1 = (r - 0.5) * (scale + border * 0.25) + float2(0.5, 0.5);
+        float2 tc2 = (q - 0.5) * (scale * 0.85) + float2(0.64, 0.38);
+        float3 colA = boostSat(sampleField(tc1), 1.12);
+        float3 colB = boostSat(sampleField(tc2), 1.18);
+
+        float3 base = mix(colA * 0.78, colB * 1.06, fold);
+        float3 veinCol = mix(boostSat(colB, 1.35), float3(1.0, 0.97, 0.90), 0.45);
+        float3 col = screenBlend(base, veinCol * (vein * (0.30 + border * 0.28)));
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 7. PRISM RIPPLES: interfering concentric acoustic waves & chromatic crests ---
+private const val PRISM_RIPPLES_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float2 q = float2(
+            fbm(p * 1.2 + travel + float2(t * 0.11, clockCos * 0.30)),
+            fbm(p * 1.2 + travel + float2(-t * 0.09, t * 0.13) + float2(3.1, 6.4))
+        );
+        float2 wp = p + (q - 0.5) * (0.14 * turb);
+
+        float2 e1 = float2(animA.x * 0.28, animA.y * 0.44);
+        float2 e2 = float2(animA.w * 0.32, animA.z * 0.42);
+        float2 e3 = float2(animC.x * 0.26, animC.y * 0.36);
+
+        float k = clamp(12.5 + (1.6 - scale) * 11.0, 9.0, 26.0);
+
+        float2 d1 = wp - e1;
+        float r1 = length(d1);
+        float a1 = 1.0 / (1.0 + r1 * 1.65);
+        float ph1 = r1 * k - t * 2.15;
+        float w1 = sin(ph1) * a1;
+        float2 g1 = (d1 / max(r1, 0.0001)) * (cos(ph1) * a1);
+
+        float2 d2 = wp - e2;
+        float r2 = length(d2);
+        float a2 = 1.0 / (1.0 + r2 * 1.65);
+        float ph2 = r2 * (k * 0.92) - t * 1.85 + 1.2;
+        float w2 = sin(ph2) * a2;
+        float2 g2 = (d2 / max(r2, 0.0001)) * (cos(ph2) * a2);
+
+        float2 d3 = wp - e3;
+        float r3 = length(d3);
+        float a3 = 1.0 / (1.0 + r3 * 1.75);
+        float ph3 = r3 * (k * 1.08) - t * 2.40 + 2.5;
+        float w3 = sin(ph3) * a3;
+        float2 g3 = (d3 / max(r3, 0.0001)) * (cos(ph3) * a3);
+
+        float wave = clamp((w1 + w2 + w3) * 0.48, -1.0, 1.0);
+        float2 grad = (g1 + g2 + g3) * (0.065 + 0.045 * turb + border * 0.055);
+        float2 baseUv = float2(0.5 + p.x * 0.45, 0.5 + p.y * 0.36) + (q - 0.5) * 0.25;
+
+        float rCh = sampleField(baseUv + grad * 1.25).r;
+        float gCh = sampleField(baseUv + grad).g;
+        float bCh = sampleField(baseUv + grad * 0.75).b;
+        float3 refracted = boostSat(float3(rCh, gCh, bCh), 1.18);
+
+        float3 N = normalize(float3(-grad.x * 6.5, -grad.y * 6.5, 1.0));
+        float3 L = normalize(float3(-0.35, -0.55, 0.76));
+        float spec = pow16(max(dot(N, L), 0.0));
+        float crest = pow(max(0.5 + 0.5 * wave, 0.0001), 3.6);
+
+        float3 col = refracted * (0.74 + 0.30 * (0.5 + 0.5 * wave));
+        float3 glowTint = mix(boostSat(refracted, 1.35), float3(1.0, 0.99, 0.98), 0.46);
+        col = screenBlend(col, glowTint * (crest * (0.28 + border * 0.32) + spec * (0.34 + border * 0.26)));
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 8. CAUSTICS: dual-layer Voronoi sunlit underwater webs ---
+private const val CAUSTICS_MAIN = """
+    float2 hash22(float2 p) {
+        float3 p3 = fract(float3(p.x, p.y, p.x) * float3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, float3(p3.y, p3.z, p3.x) + 33.33);
+        return fract((float2(p3.x, p3.x) + float2(p3.y, p3.z)) * float2(p3.z, p3.y));
+    }
+
+    float2 voronoiCell(float2 x, float t) {
+        float2 n = floor(x);
+        float2 f = fract(x);
+        float md1 = 8.0;
+        float md2 = 8.0;
+        for (int j = 0; j < 3; ++j) {
+            float fj = float(j) - 1.0;
+            for (int i = 0; i < 3; ++i) {
+                float fi = float(i) - 1.0;
+                float2 g = float2(fi, fj);
+                float2 cell = n + g;
+                float2 h = hash22(cell);
+                float2 o = 0.5 + 0.42 * sin(t * 0.85 + 6.2831853 * h);
+                float2 r = g + o - f;
+                float d = dot(r, r);
+                if (d < md1) {
+                    md2 = md1;
+                    md1 = d;
+                } else if (d < md2) {
+                    md2 = d;
+                }
+            }
+        }
+        float d1 = sqrt(max(md1, 0.0));
+        float d2 = sqrt(max(md2, 0.0));
+        return float2(d1, d2 - d1);
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float cellScale = clamp(3.2 + (1.6 - scale) * 3.0, 2.2, 6.8);
+        float2 warp = float2(
+            fbm(p * 1.4 + travel + float2(t * 0.12, clockCos * 0.28)) - 0.5,
+            fbm(p * 1.4 + travel + float2(4.7, -2.3) - float2(t * 0.10, t * 0.09)) - 0.5
+        ) * (0.45 * turb);
+
+        float2 v1 = voronoiCell(p * cellScale + warp + travel, t);
+        float2 v2 = voronoiCell(p * (cellScale * 1.52) - warp * 0.7 + float2(2.3, -1.7) + travel * 0.7, t * 1.15);
+
+        float web1 = pow(max(1.0 - smoothstep(0.0, 0.44, v1.y), 0.0001), 2.3);
+        float web2 = pow(max(1.0 - smoothstep(0.0, 0.48, v2.y), 0.0001), 2.7);
+        float caustic = clamp(web1 * 0.68 + web2 * 0.52 + web1 * web2 * 0.65, 0.0, 1.4);
+
+        float2 baseUv = float2(0.5 + p.x * 0.42, 0.5 + p.y * 0.34) +
+                        float2(v1.x - 0.5, v2.x - 0.5) * (0.28 + 0.14 * turb) +
+                        warp * 0.35;
+        float3 poolCol = boostSat(sampleField(baseUv), 1.16);
+        float depth = 0.68 + 0.28 * (1.0 - clamp(v1.x, 0.0, 1.0));
+        float3 lightTint = mix(boostSat(poolCol, 1.35), float3(1.0, 0.99, 0.96), 0.38);
+        float3 col = screenBlend(poolCol * depth, lightTint * (caustic * (0.42 + border * 0.38)));
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 9. SOLAR ECLIPSE: moody OLED glowing corona ring & radial flares ---
+private const val SOLAR_ECLIPSE_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float2 ep = p - float2(offsetX * 0.35, offsetY * 0.35);
+        float r = length(ep);
+        float2 dir = ep / max(r, 0.0001);
+
+        float2 cCoord = dir * (1.75 + 0.75 * turb) + travel * 0.45;
+        float n1 = clamp(fbm(cCoord + float2(t * 0.24, clockCos * 0.45)), 0.0, 1.2);
+        float n2 = clamp(fbm(cCoord * 1.9 - float2(t * 0.18, -t * 0.21) + float2(n1 * 1.35 * turb, n1 * 0.9 * turb)), 0.0, 1.2);
+
+        float baseR = clamp(0.24 + (1.2 - scale * 0.42) * 0.16, 0.16, 0.42) + border * 0.048;
+        float warpedR = max(baseR + (n1 - 0.5) * 0.085 * turb + (n2 - 0.5) * 0.050 * turb, 0.09);
+        float dr = r - warpedR;
+
+        float ring = exp(-dr * dr * 310.0) * (0.78 + 0.52 * n2);
+        float outerDist = max(dr, 0.0);
+        float flare = exp(-outerDist * max(4.4 - 1.35 * n1, 1.8)) * (0.42 + 0.72 * n2) * smoothstep(-0.045, 0.02, dr);
+        float insideMask = 1.0 - smoothstep(-0.05, 0.015, dr);
+
+        float2 radialUv = float2(0.5, 0.5) + dir * clamp(r * 0.72, 0.0, 0.46) + float2(n1 - 0.5, n2 - 0.5) * 0.22;
+        float3 coronaCol = boostSat(sampleField(radialUv), 1.34);
+        float3 nebulaCol = sampleField(float2(0.5 + p.x * 0.35, 0.5 + p.y * 0.30) + float2(n1 - 0.5, n2 - 0.5) * 0.35);
+
+        float3 col = nebulaCol * (0.20 + 0.14 * exp(-r * 1.6));
+        col = screenBlend(col, coronaCol * (flare * (0.78 + border * 0.55)));
+        float3 rimTint = mix(coronaCol, float3(1.0, 0.98, 0.95), 0.44);
+        col = screenBlend(col, rimTint * (ring * (0.92 + border * 0.65)));
+
+        float innerGlow = exp(-max(-dr, 0.0) * 18.0) * 0.22;
+        float3 umbraCol = nebulaCol * 0.07 + coronaCol * innerGlow;
+        col = mix(col, umbraCol, insideMask * 0.90);
+        return finishColor(col, fragCoord);
+    }
+"""
+
+// --- 10. SILK CONTOURS: layered topographic elevation relief & glowing filaments ---
+private const val SILK_CONTOURS_MAIN = """
+    half4 main(float2 fragCoord) {
+        float2 p = centeredUv(fragCoord);
+        float t = timeScaled * morph;
+        float turb = max(turbulence, 0.0);
+
+        float2 uv = p * (0.85 + scale * 0.40) + travel;
+        float2 q = float2(
+            fbm(uv * 1.15 + float2(t * 0.10, clockCos * 0.35)),
+            fbm(uv * 1.15 + float2(-t * 0.08, t * 0.12) + float2(5.2, 2.7))
+        );
+        float elev = fbm(uv * 0.95 + (q - 0.5) * (1.85 * turb) + float2(t * 0.06, -t * 0.05));
+
+        float levels = clamp(6.0 + (1.6 - scale) * 4.5, 4.5, 11.0);
+        float scaledE = elev * levels + border * 0.35;
+        float fracE = fract(scaledE);
+        float terrace = (floor(scaledE) + smoothstep(0.28, 0.72, fracE)) / levels;
+        float contourLine = pow16(0.5 + 0.5 * cos(scaledE * 6.2831853));
+        float stepShade = 0.84 + 0.16 * smoothstep(0.0, 0.32, fracE);
+
+        float2 tc = float2(0.5, 0.5) +
+                    (q - 0.5) * (0.65 * (scale + border * 0.2)) +
+                    float2(terrace - 0.5, 0.5 - terrace) * 0.35;
+        float3 baseCol = boostSat(sampleField(tc), 1.16);
+        float elevLight = 0.62 + 0.48 * clamp(terrace, 0.0, 1.0);
+        float3 col = baseCol * elevLight * stepShade;
+
+        float3 lineTint = mix(boostSat(baseCol, 1.36), float3(1.0, 0.99, 0.97), 0.42);
+        col = screenBlend(col, lineTint * (contourLine * (0.34 + border * 0.32)));
+        return finishColor(col, fragCoord);
+    }
+"""

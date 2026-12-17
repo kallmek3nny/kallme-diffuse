@@ -1,52 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Styles for the OG-Diffuse-only settings screen. Kept in one place so every card, header and
-  button in activity_main.xml stays visually consistent without repeating attributes per view.
+  Minimalist Liquid Glass styles for Diffuse Reborn.
+  Achromatic optical glass surfaces let every album artwork palette shine without color clash.
 -->
 <resources>
 
-    <!-- Small all-caps label that introduces a group of settings. -->
+    <!-- Whisper-clean uppercase label introducing a glass surface -->
     <style name="SectionHeader">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">24dp</item>
-        <item name="android:layout_marginBottom">9dp</item>
-        <item name="android:layout_marginStart">4dp</item>
-        <item name="android:textColor">#8AFFFFFF</item>
-        <item name="android:textSize">12sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:letterSpacing">0.14</item>
+        <item name="android:layout_marginTop">22dp</item>
+        <item name="android:layout_marginBottom">10dp</item>
+        <item name="android:layout_marginStart">6dp</item>
+        <item name="android:textColor">#80FFFFFF</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.16</item>
         <item name="android:textAllCaps">true</item>
     </style>
 
-    <!-- The frosted container each group of settings sits in. -->
+    <!-- Floating optical Liquid Glass surface -->
     <style name="SettingsCard">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">vertical</item>
-        <item name="android:background">@drawable/glass_panel</item>
-        <item name="android:paddingStart">16dp</item>
-        <item name="android:paddingEnd">16dp</item>
-        <item name="android:paddingTop">8dp</item>
-        <item name="android:paddingBottom">12dp</item>
+        <item name="android:background">@drawable/liquid_glass_card</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">14dp</item>
     </style>
 
-    <!-- Explanatory line at the top of a card. -->
+    <!-- Subtle helper copy inside a glass card -->
     <style name="CardCaption">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">10dp</item>
-        <item name="android:textColor">#AAB6C7</item>
-        <item name="android:textSize">13sp</item>
-        <item name="android:lineSpacingExtra">2dp</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:textColor">#8CFFFFFF</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:lineSpacingExtra">3dp</item>
     </style>
 
+    <!-- Frosted secondary Liquid Glass button -->
     <style name="CardButton">
         <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">50dp</item>
-        <item name="android:background">@drawable/glass_button_ripple</item>
-        <item name="android:textColor">#FFFFFF</item>
-        <item name="android:textSize">15sp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">@drawable/liquid_glass_button_ripple</item>
+        <item name="android:textColor">#F2FFFFFF</item>
+        <item name="android:textSize">14.5sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:stateListAnimator">@null</item>
@@ -54,15 +56,43 @@
         <item name="android:insetBottom">0dp</item>
     </style>
 
+    <!-- Floating luminous crystal-white primary CTA -->
     <style name="CardButtonPrimary" parent="CardButton">
-        <item name="android:layout_height">58dp</item>
-        <item name="android:background">@drawable/button_primary_ripple</item>
+        <item name="android:layout_height">54dp</item>
+        <item name="android:background">@drawable/liquid_glass_primary_ripple</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">#FFF8FBFF</item>
-        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">#FF0B0F1A</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:letterSpacing">-0.01</item>
     </style>
 
+    <!-- Calm frosted rose-glass destructive action -->
     <style name="CardButtonDestructive" parent="CardButton">
-        <item name="android:textColor">#FFFFB4AB</item>
+        <item name="android:background">@drawable/liquid_glass_destructive_ripple</item>
+        <item name="android:textColor">#FFFFB8B8</item>
     </style>
+
+    <!-- Hairline translucent divider inside glass cards -->
+    <style name="GlassDivider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:layout_marginBottom">4dp</item>
+        <item name="android:background">#18FFFFFF</item>
+    </style>
+
+    <!-- Segmented Liquid Glass navigation tab -->
+    <style name="LiquidTabItem">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">38dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:textColor">#99FFFFFF</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
 </resources>

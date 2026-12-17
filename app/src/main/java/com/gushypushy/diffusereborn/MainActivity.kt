@@ -19,11 +19,17 @@ import android.provider.Settings
 import android.text.InputType
 import android.transition.AutoTransition
 import android.transition.TransitionManager
+import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
+import kotlin.math.abs
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -46,16 +52,56 @@ class MainActivity : Activity() {
     }
 
     private lateinit var prefs: android.content.SharedPreferences
+    private lateinit var mainScroll: ScrollView
+    private lateinit var mainContainer: LinearLayout
     private lateinit var previewView: DiffusePreviewView
+    private lateinit var previewScrim: View
+    private lateinit var bottomActionBar: View
+    private lateinit var previewShowcase: DiffusePreviewView
+    private lateinit var rendererPill: TextView
+    private lateinit var styleNameView: TextView
+    private lateinit var styleDescriptionView: TextView
+    private lateinit var styleDotsRow: LinearLayout
+    private lateinit var stylePreviewCard: View
+    private lateinit var styleGridContainer: LinearLayout
     private lateinit var albumArtView: ImageView
+    private lateinit var liveDot: View
     private lateinit var titleView: TextView
     private lateinit var artistView: TextView
+    private lateinit var mediaControlsRow: View
+    private lateinit var btnMediaPlayPause: ImageButton
+    private lateinit var permissionBanner: TextView
     private lateinit var permissionStatus: TextView
     private lateinit var notificationButton: Button
     private lateinit var audioButton: Button
     private lateinit var paletteSwatches: LinearLayout
+    private lateinit var tabIndicator: View
+    private lateinit var tabRow: LinearLayout
+    private lateinit var tabViews: List<TextView>
+    private lateinit var pageViews: List<View>
+    private lateinit var fullscreenPeekOverlay: View
+    private lateinit var fullscreenControlsBar: View
+    private lateinit var peekStyleNameView: TextView
+    private lateinit var peekMetaView: TextView
+    private lateinit var topHeaderBar: View
+    private lateinit var batteryStatusView: TextView
+    private var activeTabIndex = 0
+    private var activityResumed = false
+    private var isFullscreenPeek = false
+    private var showcaseScrolledVisible = true
+    private var advancedFluidExpanded = false
+    private val tabEase = DecelerateInterpolator(2.2f)
+    private data class StyleTileViews(
+        val tile: LinearLayout,
+        val subtitle: TextView,
+        val activeDot: View,
+        val emblem: StyleEmblemView
+    )
+    private val styleTiles = LinkedHashMap<RenderStyle, StyleTileViews>()
+    private val styleDotViews = ArrayList<View>(RenderStyle.entries.size)
     private var lastArtwork: Bitmap? = null
     private var lastPalette: List<Int> = emptyList()
+    private var lastDotTint: Int = 0
     private var receiverRegistered = false
 
     private data class SliderSetting(
@@ -80,6 +126,22 @@ class MainActivity : Activity() {
     private data class LaunchableApp(val packageName: String, val label: String)
 
     private val sliderSettings = listOf(
+        SliderSetting(R.id.rowFluidTurbulence, "fluid_turbulence", "Turbulence", "Amount of folding and mixing in the field.", defaultValue = 50, max = 100),
+        SliderSetting(R.id.rowFluidDetail, "fluid_detail", "Noise detail", "1-5 noise layers. Lower values reduce GPU work.", defaultValue = 3, max = 5, format = { "${it.coerceAtLeast(1)} layers" }),
+        SliderSetting(R.id.rowFluidPersistence, "fluid_persistence", "Fine detail strength", "How strongly smaller eddies influence the flow.", defaultValue = 50, max = 100),
+        SliderSetting(R.id.rowFluidFrequency, "fluid_frequency", "Eddy frequency", "Spacing between layers of turbulent detail.", defaultValue = 15, max = 100),
+        SliderSetting(R.id.rowFluidSwirl, "fluid_swirl", "Swirl", "Slowly rotate the warped color field.", defaultValue = 0, max = 100),
+        SliderSetting(R.id.rowFluidStretch, "fluid_stretch", "Stretch", "Stretch the fluid horizontally or vertically.", defaultValue = 25, max = 100),
+        SliderSetting(R.id.rowFluidDirection, "fluid_direction", "Flow direction", "Direction of continuous movement.", defaultValue = 0, max = 360, format = { "$it deg" }),
+        SliderSetting(R.id.rowFluidFlow, "fluid_flow", "Flow travel", "Strength of directional movement.", defaultValue = 0, max = 100),
+        SliderSetting(R.id.rowFluidMorph, "fluid_morph", "Morph speed", "How quickly the shapes evolve.", defaultValue = 50, max = 100),
+        SliderSetting(R.id.rowFluidOffsetX, "fluid_offset_x", "Color center X", "Shift the sampled artwork horizontally.", defaultValue = 50, max = 100),
+        SliderSetting(R.id.rowFluidOffsetY, "fluid_offset_y", "Color center Y", "Shift the sampled artwork vertically.", defaultValue = 50, max = 100),
+        SliderSetting(R.id.rowFluidContrast, "fluid_contrast", "Field contrast", "Separate or soften the colors in the field.", defaultValue = 50, max = 100),
+        SliderSetting(R.id.rowFluidIdleSpeed, "fluid_idle_speed", "Paused motion", "Motion speed while playback is paused.", defaultValue = 16, max = 100),
+        SliderSetting(R.id.rowFluidResponse, "fluid_response", "Pulse response", "How quickly the fluid follows audio energy.", defaultValue = 20, max = 100),
+        SliderSetting(R.id.rowFluidTreble, "fluid_treble", "Treble influence", "Mix high frequencies into the audio pulse.", defaultValue = 0, max = 100),
+        SliderSetting(R.id.rowFluidFps, "fluid_fps", "Frame rate", "15-60 fps. Power saver overrides this to 30 fps.", defaultValue = 60, max = 60, format = { "${it.coerceAtLeast(15)} fps" }),
         SliderSetting(R.id.rowOgScale, "og_scale", "Field scale", "Controls how tightly the album colors fill the screen."),
         SliderSetting(R.id.rowOgSpeed, "og_speed", "Drift speed", "The center position is the original, relaxed pace.", format = { String.format(Locale.getDefault(), "%.1f×", it / 50f) }),
         SliderSetting(R.id.rowOgTransition, "og_transition", "Track transition", "Time taken to blend into a new album palette.", defaultValue = 16, max = 60, format = { String.format(Locale.getDefault(), "%.1f s", it.coerceAtLeast(1) / 10f) }),
@@ -99,9 +161,10 @@ class MainActivity : Activity() {
     )
 
     private val switchSettings = listOf(
+        SwitchSetting(R.id.rowInkTrails, "ink_trails", "Ink Trails", "Drag across empty space on the home screen to leave a ribbon of album color.", defaultValue = true),
         SwitchSetting(R.id.rowCenterArt, "center_art_on", "Center artwork", "Show the current cover in the wallpaper.", groupId = R.id.groupCenterArt),
         SwitchSetting(R.id.rowWidget, "widget_on", "Now-playing overlay", "Show the track title and artist.", defaultValue = true, groupId = R.id.groupWidget),
-        SwitchSetting(R.id.rowPowerSaver, "power_saver", "Power saver", "Limit wallpaper rendering to 30 frames per second."),
+        SwitchSetting(R.id.rowPowerSaver, "power_saver", "Power saver", "Cap wallpaper at 30 fps. Paused screens also auto-throttle to 24 fps."),
         SwitchSetting(R.id.rowForceDark, "force_dark_icons", "Dark system icons", "Use dark launcher icons when supported."),
         SwitchSetting(R.id.rowDebug, "debug_mode", "Show frame rate", "Display renderer frame rate on the wallpaper.")
     )
@@ -118,7 +181,7 @@ class MainActivity : Activity() {
         override fun run() {
             refreshNowPlaying()
             refreshPermissionState()
-            if (receiverRegistered) uiHandler.postDelayed(this, 1000L)
+            if (receiverRegistered) uiHandler.postDelayed(this, 2500L)
         }
     }
 
@@ -136,16 +199,49 @@ class MainActivity : Activity() {
 
         setContentView(R.layout.activity_main)
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        mainScroll = findViewById(R.id.mainScroll)
+        mainContainer = findViewById(R.id.mainContainer)
         previewView = findViewById(R.id.previewView)
+        previewScrim = findViewById(R.id.previewScrim)
+        bottomActionBar = findViewById(R.id.bottomActionBar)
+        previewShowcase = findViewById(R.id.previewShowcase)
+        rendererPill = findViewById(R.id.textRendererPill)
+        styleNameView = findViewById(R.id.textStyleName)
+        styleDescriptionView = findViewById(R.id.textStyleDescription)
+        styleDotsRow = findViewById(R.id.styleDotsRow)
+        stylePreviewCard = findViewById(R.id.stylePreviewCard)
+        styleGridContainer = findViewById(R.id.styleGridContainer)
         albumArtView = findViewById(R.id.imgAlbumArt)
+        liveDot = findViewById(R.id.liveDot)
         titleView = findViewById(R.id.textTrackTitle)
         artistView = findViewById(R.id.textTrackArtist)
+        mediaControlsRow = findViewById(R.id.mediaControlsRow)
+        btnMediaPlayPause = findViewById(R.id.btnMediaPlayPause)
+        permissionBanner = findViewById(R.id.bannerPermission)
         permissionStatus = findViewById(R.id.textPermissionStatus)
         notificationButton = findViewById(R.id.btnNotifPerm)
         audioButton = findViewById(R.id.btnAudioPermission)
         paletteSwatches = findViewById(R.id.paletteSwatches)
+        tabIndicator = findViewById(R.id.tabIndicator)
+        tabRow = findViewById(R.id.tabRow)
+        fullscreenPeekOverlay = findViewById(R.id.fullscreenPeekOverlay)
+        fullscreenControlsBar = findViewById(R.id.fullscreenControlsBar)
+        peekStyleNameView = findViewById(R.id.textPeekStyleName)
+        peekMetaView = findViewById(R.id.textPeekMeta)
+        topHeaderBar = findViewById(R.id.topHeaderBar)
+        batteryStatusView = findViewById(R.id.textBatteryStatus)
+
+        // Pace the blurred background at 30 fps during settings browsing to halve preview GPU work;
+        // Full-Screen Peek temporarily restores 60 fps and clears the frosted blur.
+        previewView.maxFps = 30f
+        applyBackdropBlur(true)
 
         installWindowInsets()
+        bindScrollParallax()
+        bindTabNavigation()
+        bindStylePicker()
+        bindQuickMoods()
+        bindFullscreenPeek()
         bindSliders()
         bindSwitches()
         bindActions()
@@ -153,32 +249,565 @@ class MainActivity : Activity() {
         refreshNowPlaying()
         refreshPermissionState()
         updateSourceButtonLabels()
+        runEntranceAnimation()
+    }
+
+    private fun runEntranceAnimation() {
+        mainContainer.alpha = 0f
+        mainContainer.translationY = dp(12).toFloat()
+        mainContainer.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(tabEase)
+            .start()
+    }
+
+    private fun syncShowcasePlayback() {
+        val shouldRun = activityResumed && !isFullscreenPeek && activeTabIndex == 0 && showcaseScrolledVisible
+        if (shouldRun) previewShowcase.onResume() else previewShowcase.onPause()
+    }
+
+    private fun bindScrollParallax() {
+        val visRect = android.graphics.Rect()
+        mainScroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            val progress = (scrollY.toFloat() / dp(72).toFloat()).coerceIn(0f, 1f)
+            topHeaderBar.alpha = 1f - progress * 0.55f
+            topHeaderBar.translationY = -scrollY * 0.12f
+
+            // Pause the 60 fps hero showcase whenever it scrolls off-screen to save GPU battery.
+            val visibleNow = stylePreviewCard.getLocalVisibleRect(visRect) && visRect.height() > dp(12)
+            if (visibleNow != showcaseScrolledVisible) {
+                showcaseScrolledVisible = visibleNow
+                syncShowcasePlayback()
+            }
+        }
+    }
+
+    private fun applyBackdropBlur(blurred: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            previewView.setRenderEffect(
+                if (blurred) {
+                    android.graphics.RenderEffect.createBlurEffect(
+                        34f,
+                        34f,
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                } else {
+                    null
+                }
+            )
+        }
     }
 
     private fun installWindowInsets() {
-        val scroll = findViewById<ScrollView>(R.id.mainScroll)
-        val content = findViewById<View>(R.id.mainContainer)
-        val bottomBar = findViewById<View>(R.id.bottomActionBar)
-
-        ViewCompat.setOnApplyWindowInsetsListener(scroll) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(mainScroll) { _, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            content.setPaddingRelative(
-                dp(22) + safe.left,
-                dp(26) + safe.top,
-                dp(22) + safe.right,
-                dp(150) + safe.bottom
+            mainContainer.setPaddingRelative(
+                dp(20) + safe.left,
+                dp(18) + safe.top,
+                dp(20) + safe.right,
+                dp(124) + safe.bottom
             )
-            bottomBar.setPaddingRelative(
-                dp(22) + safe.left,
-                dp(18),
-                dp(22) + safe.right,
-                dp(12) + safe.bottom
+            bottomActionBar.setPaddingRelative(
+                dp(24) + safe.left,
+                dp(22),
+                dp(24) + safe.right,
+                dp(14) + safe.bottom
             )
+            val peekParams = fullscreenControlsBar.layoutParams as? ViewGroup.MarginLayoutParams
+            if (peekParams != null) {
+                peekParams.bottomMargin = dp(24) + safe.bottom
+                fullscreenControlsBar.layoutParams = peekParams
+            }
             insets
         }
-        ViewCompat.requestApplyInsets(scroll)
+        ViewCompat.requestApplyInsets(mainScroll)
+    }
+
+    private fun bindTabNavigation() {
+        tabViews = listOf(
+            findViewById(R.id.tabStyles),
+            findViewById(R.id.tabTune),
+            findViewById(R.id.tabOverlays),
+            findViewById(R.id.tabSystem)
+        )
+        pageViews = listOf(
+            findViewById(R.id.pageStyles),
+            findViewById(R.id.pageTune),
+            findViewById(R.id.pageOverlays),
+            findViewById(R.id.pageSystem)
+        )
+        tabRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            positionTabIndicator(activeTabIndex, animate = false)
+        }
+        for ((index, tab) in tabViews.withIndex()) {
+            tab.setOnClickListener {
+                tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                selectTab(index, animate = true)
+            }
+        }
+        selectTab(0, animate = false)
+    }
+
+    private fun positionTabIndicator(index: Int, animate: Boolean) {
+        val totalWidth = tabRow.width
+        if (totalWidth <= 0 || tabViews.isEmpty()) return
+        val segmentWidth = totalWidth / tabViews.size
+        if (tabIndicator.layoutParams.width != segmentWidth) {
+            tabIndicator.layoutParams.width = segmentWidth
+            tabIndicator.requestLayout()
+        }
+        val targetX = (index * segmentWidth).toFloat()
+        if (animate) {
+            tabIndicator.animate().cancel()
+            tabIndicator.animate()
+                .translationX(targetX)
+                .scaleX(1.06f)
+                .setDuration(140L)
+                .setInterpolator(tabEase)
+                .withEndAction {
+                    tabIndicator.animate()
+                        .scaleX(1.0f)
+                        .setDuration(120L)
+                        .setInterpolator(tabEase)
+                        .start()
+                }
+                .start()
+        } else {
+            tabIndicator.translationX = targetX
+            tabIndicator.scaleX = 1.0f
+        }
+    }
+
+    private fun selectTab(index: Int, animate: Boolean) {
+        val clamped = index.coerceIn(0, pageViews.lastIndex)
+        if (animate && clamped != activeTabIndex) {
+            TransitionManager.beginDelayedTransition(
+                mainContainer,
+                android.transition.Fade().setDuration(150L)
+            )
+        }
+        activeTabIndex = clamped
+        for ((i, tab) in tabViews.withIndex()) {
+            val selected = i == clamped
+            tab.setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0x99FFFFFF.toInt())
+            tab.isSelected = selected
+        }
+        positionTabIndicator(clamped, animate = animate)
+        for ((i, page) in pageViews.withIndex()) {
+            page.visibility = if (i == clamped) View.VISIBLE else View.GONE
+        }
+        syncShowcasePlayback()
+    }
+
+    private fun attachStyleSwipeGesture(target: View, onSingleTap: () -> Unit) {
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                target.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onSingleTap()
+                return true
+            }
+
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                val start = e1 ?: return false
+                val dx = e2.x - start.x
+                val dy = e2.y - start.y
+                if (abs(dx) > dp(42) && abs(dx) > abs(dy) * 1.25f && abs(velocityX) > 220f) {
+                    target.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val current = RenderStyle.fromPreference(
+                        prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
+                    )
+                    val next = if (dx < 0f) RenderStyle.next(current) else RenderStyle.previous(current)
+                    selectRenderStyle(next)
+                    return true
+                }
+                return false
+            }
+        })
+        var downX = 0f
+        var downY = 0f
+        target.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = abs(event.x - downX)
+                    val dy = abs(event.y - downY)
+                    if (dx > dp(12) && dx > dy) {
+                        target.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
+            }
+            detector.onTouchEvent(event)
+        }
+    }
+
+    private fun bindFullscreenPeek() {
+        val openPeek = View.OnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            enterFullscreenPeek()
+        }
+        findViewById<View>(R.id.btnExpandPreview)?.setOnClickListener(openPeek)
+        findViewById<View>(R.id.btnBottomPeek)?.setOnClickListener(openPeek)
+        findViewById<View>(R.id.fullscreenTapSurface)?.let { surface ->
+            attachStyleSwipeGesture(surface) {
+                previewView.triggerPulse(1.0f)
+            }
+        }
+        findViewById<View>(R.id.btnPeekPrev)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val current = RenderStyle.fromPreference(
+                prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
+            )
+            selectRenderStyle(RenderStyle.previous(current))
+        }
+        findViewById<View>(R.id.btnPeekNext)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val current = RenderStyle.fromPreference(
+                prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
+            )
+            selectRenderStyle(RenderStyle.next(current))
+        }
+        findViewById<View>(R.id.btnPeekClose)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            exitFullscreenPeek()
+        }
+    }
+
+    private fun enterFullscreenPeek() {
+        if (isFullscreenPeek) return
+        isFullscreenPeek = true
+        previewShowcase.onPause()
+        previewView.maxFps = 60f
+        applyBackdropBlur(false)
+        mainScroll.animate().alpha(0f).setDuration(200L).withEndAction {
+            if (isFullscreenPeek) mainScroll.visibility = View.INVISIBLE
+        }.start()
+        bottomActionBar.animate().alpha(0f).setDuration(180L).withEndAction {
+            if (isFullscreenPeek) bottomActionBar.visibility = View.INVISIBLE
+        }.start()
+        previewScrim.animate().alpha(0f).setDuration(220L).start()
+
+        fullscreenPeekOverlay.alpha = 0f
+        fullscreenPeekOverlay.visibility = View.VISIBLE
+        fullscreenControlsBar.translationY = dp(20).toFloat()
+        fullscreenPeekOverlay.animate().alpha(1f).setDuration(220L).start()
+        fullscreenControlsBar.animate()
+            .translationY(0f)
+            .setDuration(240L)
+            .setInterpolator(tabEase)
+            .start()
+        previewView.triggerPulse(0.7f)
+    }
+
+    private fun exitFullscreenPeek() {
+        if (!isFullscreenPeek) return
+        isFullscreenPeek = false
+        previewView.maxFps = 30f
+        applyBackdropBlur(true)
+        fullscreenPeekOverlay.animate().alpha(0f).setDuration(180L).withEndAction {
+            if (!isFullscreenPeek) fullscreenPeekOverlay.visibility = View.GONE
+        }.start()
+
+        mainScroll.visibility = View.VISIBLE
+        bottomActionBar.visibility = View.VISIBLE
+        mainScroll.animate().alpha(1f).setDuration(220L).start()
+        bottomActionBar.animate().alpha(1f).setDuration(220L).start()
+        previewScrim.animate().alpha(1f).setDuration(220L).start()
+        syncShowcasePlayback()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (isFullscreenPeek) {
+            exitFullscreenPeek()
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+
+    private fun bindStylePicker() {
+        styleGridContainer.removeAllViews()
+        styleTiles.clear()
+        styleDotsRow.removeAllViews()
+        styleDotViews.clear()
+
+        for (index in RenderStyle.entries.indices) {
+            val dot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(99).toFloat()
+                    setColor(0x52FFFFFF)
+                }
+            }
+            val lp = LinearLayout.LayoutParams(dp(4), dp(4)).apply {
+                if (index > 0) marginStart = dp(5)
+            }
+            styleDotsRow.addView(dot, lp)
+            styleDotViews.add(dot)
+        }
+
+        val rows = RenderStyle.entries.chunked(2)
+        for ((rowIndex, pair) in rows.withIndex()) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (rowIndex > 0) topMargin = dp(10)
+                }
+            }
+            for ((colIndex, style) in pair.withIndex()) {
+                val tileViews = createStyleTile(style)
+                val tileParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (colIndex > 0) marginStart = dp(10)
+                }
+                rowLayout.addView(tileViews.tile, tileParams)
+                styleTiles[style] = tileViews
+            }
+            if (pair.size == 1) {
+                val spacer = View(this)
+                rowLayout.addView(
+                    spacer,
+                    LinearLayout.LayoutParams(0, 0, 1f).apply { marginStart = dp(10) }
+                )
+            }
+            styleGridContainer.addView(rowLayout)
+        }
+
+        attachStyleSwipeGesture(stylePreviewCard) {
+            previewShowcase.triggerPulse(1.0f)
+            previewView.triggerPulse(0.75f)
+        }
+        rendererPill.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val current = RenderStyle.fromPreference(
+                prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
+            )
+            selectRenderStyle(RenderStyle.next(current))
+        }
+    }
+
+    private data class QuickMood(
+        val label: String,
+        val ints: Map<String, Int>,
+        val booleans: Map<String, Boolean> = emptyMap()
+    )
+
+    private fun bindQuickMoods() {
+        val row = findViewById<LinearLayout>(R.id.quickMoodsRow) ?: return
+        row.removeAllViews()
+        val moods = listOf(
+            QuickMood(
+                label = "Balanced",
+                ints = mapOf(
+                    "og_scale" to 50, "og_speed" to 50, "sat" to 50, "bright" to 50,
+                    "fluid_contrast" to 50, "fluid_turbulence" to 50, "vignette" to 0,
+                    "beat" to 50, "og_strength" to 50, "fluid_detail" to 3, "fluid_fps" to 60
+                ),
+                booleans = mapOf("power_saver" to false)
+            ),
+            QuickMood(
+                label = "Vivid",
+                ints = mapOf(
+                    "sat" to 74, "bright" to 56, "fluid_contrast" to 60,
+                    "beat" to 70, "og_strength" to 66, "fluid_turbulence" to 60, "vignette" to 12
+                )
+            ),
+            QuickMood(
+                label = "Dreamy",
+                ints = mapOf(
+                    "og_scale" to 72, "og_speed" to 32, "sat" to 46, "bright" to 48,
+                    "fluid_contrast" to 42, "fluid_turbulence" to 34, "vignette" to 24
+                )
+            ),
+            QuickMood(
+                label = "OLED Deep",
+                ints = mapOf(
+                    "bright" to 34, "sat" to 64, "fluid_contrast" to 64,
+                    "vignette" to 52, "grain" to 18
+                )
+            ),
+            QuickMood(
+                label = "Eco Battery",
+                ints = mapOf(
+                    "fluid_fps" to 30, "fluid_detail" to 2, "fluid_idle_speed" to 8,
+                    "bright" to 44, "vignette" to 30
+                ),
+                booleans = mapOf("power_saver" to true)
+            )
+        )
+        for ((index, mood) in moods.withIndex()) {
+            val chip = TextView(this).apply {
+                text = mood.label
+                setTextColor(0xF0FFFFFF.toInt())
+                textSize = 12.5f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setBackgroundResource(R.drawable.liquid_chip_bg)
+                setPadding(dp(15), dp(9), dp(15), dp(9))
+                isClickable = true
+                isFocusable = true
+            }
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (index > 0) marginStart = dp(8)
+            }
+            chip.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                val editor = prefs.edit()
+                mood.ints.forEach { (k, v) -> editor.putInt(k, v) }
+                mood.booleans.forEach { (k, v) -> editor.putBoolean(k, v) }
+                editor.apply()
+                refreshSettingsControls()
+                previewView.triggerPulse(0.75f)
+                showToast("${mood.label} vibe applied")
+            }
+            row.addView(chip, params)
+        }
+    }
+
+    private fun createStyleTile(style: RenderStyle): StyleTileViews {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(66)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setBackgroundResource(R.drawable.style_tile_bg)
+            contentDescription = "${style.prefValue}. ${style.subtitle}"
+        }
+
+        val emblem = StyleEmblemView(this, style)
+        tile.addView(emblem, LinearLayout.LayoutParams(dp(30), dp(30)))
+
+        val textColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+
+        val titleText = TextView(this).apply {
+            text = style.prefValue
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 13.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        titleRow.addView(titleText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val activeDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFFFFFFF.toInt())
+            }
+            visibility = View.INVISIBLE
+        }
+        titleRow.addView(
+            activeDot,
+            LinearLayout.LayoutParams(dp(5), dp(5)).apply { marginStart = dp(5) }
+        )
+        textColumn.addView(titleRow)
+
+        val subtitleText = TextView(this).apply {
+            text = style.subtitle
+            setTextColor(0x94FFFFFF.toInt())
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        textColumn.addView(
+            subtitleText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+            }
+        )
+
+        tile.addView(
+            textColumn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+            }
+        )
+
+        tile.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            view.animate().cancel()
+            view.scaleX = 0.96f
+            view.scaleY = 0.96f
+            view.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(180L)
+                .setInterpolator(tabEase)
+                .start()
+            selectRenderStyle(style)
+        }
+        return StyleTileViews(tile, subtitleText, activeDot, emblem)
+    }
+
+    private fun selectRenderStyle(style: RenderStyle) {
+        prefs.edit().putString(RenderStyle.PREF_KEY, style.prefValue).apply()
+        refreshStyleSelection(style)
+        previewShowcase.triggerPulse(0.75f)
+        previewView.triggerPulse(0.65f)
+    }
+
+    private fun refreshStyleSelection(
+        activeStyle: RenderStyle = RenderStyle.fromPreference(
+            prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
+        )
+    ) {
+        rendererPill.text = activeStyle.pillLabel
+        styleNameView.text = activeStyle.prefValue
+        styleDescriptionView.text = activeStyle.description
+        peekStyleNameView.text = activeStyle.prefValue
+        peekMetaView.text = "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size}  ·  Swipe or tap"
+        for ((style, views) in styleTiles) {
+            val selected = style == activeStyle
+            views.tile.setBackgroundResource(
+                if (selected) R.drawable.style_tile_selected_bg else R.drawable.style_tile_bg
+            )
+            views.tile.isSelected = selected
+            views.subtitle.setTextColor(if (selected) 0xE6FFFFFF.toInt() else 0x94FFFFFF.toInt())
+            views.activeDot.visibility = if (selected) View.VISIBLE else View.INVISIBLE
+            views.emblem.setActive(selected)
+        }
+        for ((index, dot) in styleDotViews.withIndex()) {
+            val selected = index == activeStyle.ordinal
+            val lp = dot.layoutParams
+            val targetW = if (selected) dp(18) else dp(4)
+            if (lp.width != targetW) {
+                lp.width = targetW
+                dot.layoutParams = lp
+            }
+            (dot.background as? GradientDrawable)?.setColor(
+                if (selected) 0xF5FFFFFF.toInt() else 0x52FFFFFF
+            )
+        }
     }
 
     private fun bindSliders() {
@@ -193,18 +822,38 @@ class MainActivity : Activity() {
             caption.text = setting.caption
             caption.visibility = View.VISIBLE
             seek.max = setting.max
+            seek.min = when (setting.key) { "fluid_detail" -> 1; "fluid_fps" -> 15; else -> 0 }
             val current = prefs.getInt(setting.key, setting.defaultValue).coerceIn(0, setting.max)
             seek.progress = current
             value.text = setting.format(current)
             seek.contentDescription = setting.label
+            value.setOnClickListener {
+                if (seek.progress != setting.defaultValue) {
+                    value.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    seek.progress = setting.defaultValue
+                    prefs.edit().putInt(setting.key, setting.defaultValue).apply()
+                    if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
+                    showToast("${setting.label} reset")
+                }
+            }
             seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     value.text = setting.format(progress)
-                    if (fromUser) prefs.edit().putInt(setting.key, progress).apply()
+                    if (fromUser) {
+                        prefs.edit().putInt(setting.key, progress).apply()
+                        if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
+                    }
                 }
 
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    value.setTextColor(0xFFFFFFFF.toInt())
+                    value.animate().scaleX(1.12f).scaleY(1.12f).setDuration(110L).start()
+                }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    value.setTextColor(0xCCFFFFFF.toInt())
+                    value.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                }
             })
         }
     }
@@ -224,6 +873,7 @@ class MainActivity : Activity() {
             toggle.setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(setting.key, checked).apply()
                 setting.groupId?.let { updateExpandableGroup(it, checked, animate = true) }
+                if (setting.key == "power_saver") refreshBatteryStatus()
             }
             row.setOnClickListener { toggle.isChecked = !toggle.isChecked }
         }
@@ -247,7 +897,18 @@ class MainActivity : Activity() {
                 updateExpandableGroup(it, toggle.isChecked, animate = false)
             }
         }
+        refreshStyleSelection()
+        refreshBatteryStatus()
         updateSourceButtonLabels()
+    }
+
+    private fun refreshBatteryStatus() {
+        val powerSaver = prefs.getBoolean("power_saver", false)
+        val fpsCap = if (powerSaver) 30 else prefs.getInt("fluid_fps", 60).coerceIn(15, 60)
+        val layers = prefs.getInt("fluid_detail", 3).coerceIn(1, 5)
+        val fpsLabel = if (fpsCap <= 24) "${fpsCap} fps" else "24–${fpsCap} fps"
+        val modeTag = if (powerSaver) "Eco" else "Adaptive"
+        batteryStatusView.text = "$modeTag $fpsLabel · ${layers}L noise · Auto-sleep audio & thermal guard"
     }
 
     private fun updateExpandableGroup(groupId: Int, expanded: Boolean, animate: Boolean) {
@@ -264,10 +925,12 @@ class MainActivity : Activity() {
     }
 
     private fun bindActions() {
-        notificationButton.setOnClickListener {
+        val openNotificationAccess = {
             runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 .onFailure { showToast("Open Android Settings and enable notification access for Diffuse Reborn.") }
         }
+        notificationButton.setOnClickListener { openNotificationAccess() }
+        permissionBanner.setOnClickListener { openNotificationAccess() }
 
         audioButton.setOnClickListener {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -281,7 +944,8 @@ class MainActivity : Activity() {
             }
         }
 
-        findViewById<Button>(R.id.btnSetWallpaper).setOnClickListener {
+        findViewById<Button>(R.id.btnSetWallpaper).setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(
                     WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
@@ -290,6 +954,31 @@ class MainActivity : Activity() {
             }
             runCatching { startActivity(intent) }
                 .onFailure { runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } }
+        }
+
+        findViewById<View>(R.id.btnMediaPrev)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            MusicListenerService.previous()
+        }
+        btnMediaPlayPause.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            MusicListenerService.togglePause()
+        }
+        findViewById<View>(R.id.btnMediaNext)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            MusicListenerService.next()
+        }
+
+        val toggleAdvancedBtn = findViewById<Button>(R.id.btnToggleAdvancedFluid)
+        toggleAdvancedBtn?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            advancedFluidExpanded = !advancedFluidExpanded
+            toggleAdvancedBtn.text = if (advancedFluidExpanded) {
+                "Advanced noise & vectors  −"
+            } else {
+                "Advanced noise & vectors  +"
+            }
+            updateExpandableGroup(R.id.groupAdvancedFluid, advancedFluidExpanded, animate = true)
         }
 
         findViewById<Button>(R.id.btnWhitelist).setOnClickListener { showAppFilterDialog(allowList = true) }
@@ -301,17 +990,18 @@ class MainActivity : Activity() {
 
     private fun refreshPermissionState() {
         val notificationGranted = isNotificationAccessGranted()
+        permissionBanner.visibility = if (notificationGranted) View.GONE else View.VISIBLE
         permissionStatus.text = if (notificationGranted) {
-            "Music access is ready. Diffuse can read supported playback details."
+            "Music access is ready. Diffuse mirrors live playback artwork and palette."
         } else {
-            "Allow notification access to show the current track and album artwork."
+            "Allow notification access so Diffuse can mirror the current track and album artwork."
         }
         notificationButton.text = if (notificationGranted) "Manage notification access" else "Grant notification access"
 
         val audioGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         audioButton.text = if (audioGranted) "Audio response enabled" else "Allow audio response"
         audioButton.isEnabled = !audioGranted
-        audioButton.alpha = if (audioGranted) 0.72f else 1f
+        audioButton.alpha = if (audioGranted) 0.60f else 1f
     }
 
     private fun isNotificationAccessGranted(): Boolean {
@@ -325,10 +1015,11 @@ class MainActivity : Activity() {
         val rawTitle = MusicListenerService.currentTitle.trim()
         val waiting = rawTitle.isBlank() || rawTitle == "Diffuse Reborn" || rawTitle == "Waiting for music..."
         titleView.text = if (waiting) "Nothing playing" else rawTitle
+        liveDot.alpha = if (!waiting && MusicListenerService.currentIsPlaying) 1f else 0.30f
 
         val artist = MusicListenerService.currentArtist.trim()
         artistView.text = when {
-            waiting -> "Start music to see its colors here"
+            waiting -> "Play music to mirror its palette"
             artist.isBlank() || artist == "Waiting for music..." -> "Now playing"
             MusicListenerService.currentIsPlaying -> artist
             else -> "$artist  ·  Paused"
@@ -341,10 +1032,27 @@ class MainActivity : Activity() {
             lastArtwork = art
         }
 
+        paletteSwatches.visibility = if (waiting) View.GONE else View.VISIBLE
+        mediaControlsRow.visibility = if (waiting) View.GONE else View.VISIBLE
+        btnMediaPlayPause.setImageResource(
+            if (MusicListenerService.currentIsPlaying) R.drawable.ic_pause else R.drawable.ic_play
+        )
         val colors = MusicListenerService.currentColors
         if (colors != lastPalette) {
             renderPalette(colors)
             lastPalette = colors.toList()
+        }
+        val dotTint = if (!waiting) {
+            DiffuseFieldBuilder.resolveDisplayColors(colors).firstOrNull() ?: 0xFF83E6B2.toInt()
+        } else {
+            0xFF83E6B2.toInt()
+        }
+        if (dotTint != lastDotTint) {
+            lastDotTint = dotTint
+            liveDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(dotTint)
+            }
         }
     }
 
@@ -356,10 +1064,10 @@ class MainActivity : Activity() {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(color)
-                    setStroke(dp(1), 0x70FFFFFF)
+                    setStroke(dp(1), 0x80FFFFFF.toInt())
                 }
             }
-            val params = LinearLayout.LayoutParams(dp(12), dp(12)).apply {
+            val params = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
                 if (index > 0) marginStart = dp(6)
             }
             paletteSwatches.addView(swatch, params)
@@ -379,7 +1087,7 @@ class MainActivity : Activity() {
         val labels = apps.map { it.label }.toTypedArray()
         val title = if (allowList) "Allow music from" else "Block music from"
 
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title)
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 val packageName = apps[which].packageName
@@ -423,14 +1131,22 @@ class MainActivity : Activity() {
     }
 
     private fun showSavePresetDialog() {
-        val input = EditText(this).apply {
+        val dialogBuilder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val input = EditText(dialogBuilder.context).apply {
             hint = "Preset name"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(0x80FFFFFF.toInt())
         }
-        AlertDialog.Builder(this)
+        val wrapper = LinearLayout(dialogBuilder.context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+            addView(input)
+        }
+        dialogBuilder
             .setTitle("Save current settings")
-            .setView(input)
+            .setView(wrapper)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ -> savePreset(input.text.toString()) }
             .show()
@@ -462,7 +1178,7 @@ class MainActivity : Activity() {
             return
         }
 
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Load preset")
             .setItems(names.toTypedArray()) { _, which -> loadPreset(store.getString(names[which], null)) }
             .setNegativeButton("Cancel", null)
@@ -492,7 +1208,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmReset() {
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Reset settings?")
             .setMessage("All wallpaper settings and app filters will return to their defaults. Saved presets will stay available.")
             .setNegativeButton("Cancel", null)
@@ -517,6 +1233,7 @@ class MainActivity : Activity() {
             }
             receiverRegistered = true
         }
+        MusicListenerService.setAppVisible(true)
         MusicListenerService.forceCheck()
         refreshNowPlaying()
         refreshPermissionState()
@@ -526,6 +1243,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         uiHandler.removeCallbacks(refreshRunnable)
+        MusicListenerService.setAppVisible(false)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(metadataReceiver) }
             receiverRegistered = false
@@ -535,11 +1253,16 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         previewView.onResume()
+        syncShowcasePlayback()
+        refreshStyleSelection()
         refreshPermissionState()
     }
 
     override fun onPause() {
+        activityResumed = false
+        previewShowcase.onPause()
         previewView.onPause()
         super.onPause()
     }
