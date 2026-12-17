@@ -87,6 +87,7 @@ class MainActivity : Activity() {
     private lateinit var peekMetaView: TextView
     private lateinit var topHeaderBar: View
     private lateinit var batteryStatusView: TextView
+    private lateinit var tempoStatusView: TextView
     private var activeTabIndex = 0
     private var activityResumed = false
     private var isFullscreenPeek = false
@@ -149,6 +150,7 @@ class MainActivity : Activity() {
         SliderSetting(R.id.rowFluidIdleSpeed, "fluid_idle_speed", "Paused motion", "Motion speed while playback is paused.", defaultValue = 16, max = 100),
         SliderSetting(R.id.rowFluidResponse, "fluid_response", "Pulse response", "How quickly the fluid follows audio energy.", defaultValue = 20, max = 100),
         SliderSetting(R.id.rowFluidTreble, "fluid_treble", "Treble influence", "Mix high frequencies into the audio pulse.", defaultValue = 0, max = 100),
+        SliderSetting(R.id.rowAdaptiveTempoStrength, "adaptive_tempo_strength", "Tempo intensity", "How strongly BPM & song energy scale drift speed and pulse snap.", defaultValue = 60, max = 100),
         SliderSetting(R.id.rowFluidFps, "fluid_fps", "Frame rate", "15-60 fps. Power saver overrides this to 30 fps.", defaultValue = 60, max = 60, format = { "${it.coerceAtLeast(15)} fps" }),
         SliderSetting(R.id.rowOgScale, "og_scale", "Field scale", "Controls how tightly the album colors fill the screen."),
         SliderSetting(R.id.rowOgSpeed, "og_speed", "Drift speed", "The center position is the original, relaxed pace.", format = { String.format(Locale.getDefault(), "%.1f×", it / 50f) }),
@@ -170,6 +172,7 @@ class MainActivity : Activity() {
 
     private val switchSettings = listOf(
         SwitchSetting(R.id.rowInkTrails, "ink_trails", "Ink Trails", "Drag across empty space on the home screen to leave a ribbon of album color.", defaultValue = true),
+        SwitchSetting(R.id.rowAdaptiveTempo, "adaptive_tempo", "Adaptive tempo", "Slows drift on chill tracks and tightens motion on upbeat music.", defaultValue = true, groupId = R.id.groupAdaptiveTempo),
         SwitchSetting(R.id.rowCenterArt, "center_art_on", "Center artwork", "Show the current cover in the wallpaper.", groupId = R.id.groupCenterArt),
         SwitchSetting(R.id.rowWidget, "widget_on", "Now-playing overlay", "Show the track title and artist.", defaultValue = true, groupId = R.id.groupWidget),
         SwitchSetting(R.id.rowPowerSaver, "power_saver", "Power saver", "Cap wallpaper at 30 fps. Paused screens also auto-throttle to 24 fps."),
@@ -241,6 +244,7 @@ class MainActivity : Activity() {
         peekMetaView = findViewById(R.id.textPeekMeta)
         topHeaderBar = findViewById(R.id.topHeaderBar)
         batteryStatusView = findViewById(R.id.textBatteryStatus)
+        tempoStatusView = findViewById(R.id.textTempoStatus)
 
         // Pace the blurred background at 30 fps during settings browsing to halve preview GPU work;
         // Full-Screen Peek temporarily restores 60 fps and clears the frosted blur.
@@ -1073,6 +1077,30 @@ class MainActivity : Activity() {
         audioButton.text = if (audioGranted) "Audio response enabled" else "Allow audio response"
         audioButton.isEnabled = !audioGranted
         audioButton.alpha = if (audioGranted) 0.60f else 1f
+        refreshTempoStatus(audioGranted)
+    }
+
+    private fun refreshTempoStatus(audioGranted: Boolean) {
+        if (!audioGranted) {
+            tempoStatusView.text = "Allow audio response below to track live BPM and song energy."
+            return
+        }
+        if (AdaptiveTempoTracker.liveActive && MusicListenerService.currentIsPlaying) {
+            val mult = String.format(Locale.getDefault(), "%.2f×", AdaptiveTempoTracker.liveSpeedMultiplier)
+            val bpm = AdaptiveTempoTracker.liveBpm
+            val vibe = when {
+                AdaptiveTempoTracker.liveSpeedMultiplier >= 1.22f -> "Upbeat"
+                AdaptiveTempoTracker.liveSpeedMultiplier <= 0.85f -> "Chill"
+                else -> "Groove"
+            }
+            tempoStatusView.text = if (bpm > 0) {
+                "Live · $bpm BPM · $vibe ($mult flow)"
+            } else {
+                "Live · $vibe energy ($mult flow)"
+            }
+        } else {
+            tempoStatusView.text = "Tracks BPM & song energy automatically while music plays on the home screen."
+        }
     }
 
     private fun isNotificationAccessGranted(): Boolean {

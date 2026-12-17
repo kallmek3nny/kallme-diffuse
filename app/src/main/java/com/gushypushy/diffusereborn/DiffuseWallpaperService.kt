@@ -96,6 +96,9 @@ class DiffuseWallpaperService : WallpaperService() {
         private var surfaceReady = false
         private var drawing = false
         private var visualizer: Visualizer? = null
+        private val tempoTracker = AdaptiveTempoTracker()
+        private var isAdaptiveTempoEnabled = true
+        private var adaptiveTempoStrength = 0.60f
         private var hasAudioPermission = false
         private var visualizerRetryAfterMs = 0L
         private var lastVisualizerPlayingState = false
@@ -946,6 +949,11 @@ class DiffuseWallpaperService : WallpaperService() {
 
             // --- Reactivity ---
             userBeatPulse = (prefs.getIntCompat("beat", 50).toFloat() / 50f) * 2.0f
+            isAdaptiveTempoEnabled = prefs.getBooleanCompat("adaptive_tempo", true)
+            adaptiveTempoStrength = prefs.getIntCompat("adaptive_tempo_strength", 60).coerceIn(0, 100) / 100f
+            if (!isAdaptiveTempoEnabled || adaptiveTempoStrength <= 0f) {
+                tempoTracker.reset()
+            }
 
             // --- Colour ---
             userSat = (prefs.getIntCompat("sat", 50).toFloat() / 50f) * 1.25f
@@ -1156,6 +1164,9 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
             } else {
                 pausedIdleSec = (pausedIdleSec + dtSec).coerceAtMost(10f)
+                if (tempoTracker.speedMultiplier != 1f || tempoTracker.currentBpm != 0) {
+                    tempoTracker.relaxTowardNeutral(dtSec)
+                }
                 if (visualizer != null && pausedIdleSec >= 1.5f) {
                     stopVisualizer()
                 }
@@ -1173,7 +1184,8 @@ class DiffuseWallpaperService : WallpaperService() {
                         ogOldFieldShader = null
                     }
                 }
-                val playSpeed = (if (MusicListenerService.currentIsPlaying) OG_SPEED_PLAYING else OG_SPEED_PLAYING * fluidPausedSpeed) * ogUserSpeed
+                val tempoSpeed = if (isPlayingNow && isAdaptiveTempoEnabled) tempoTracker.speedMultiplier else 1f
+                val playSpeed = (if (isPlayingNow) OG_SPEED_PLAYING * tempoSpeed else OG_SPEED_PLAYING * fluidPausedSpeed) * ogUserSpeed
                 ogSpeedEased += (playSpeed - ogSpeedEased) * dtSec * OG_SPEED_EASE
                 ogNoiseClock += dtSec * ogSpeedEased
                 if (ogNoiseClock > OG_TIME_WRAP) ogNoiseClock -= OG_TIME_WRAP
@@ -1230,7 +1242,10 @@ class DiffuseWallpaperService : WallpaperService() {
             updateDrawingState()
         }
 
-        private fun usesAudioResponse() = (userBeatPulse > 0f && ogUserStrength > 0f) || userVignette > 0f
+        private fun usesAudioResponse() =
+            (userBeatPulse > 0f && ogUserStrength > 0f) ||
+                userVignette > 0f ||
+                (isAdaptiveTempoEnabled && adaptiveTempoStrength > 0f)
 
         private fun trySetupVisualizer() {
             if (visualizer != null || !usesAudioResponse() || !hasAudioPermission) return
@@ -1272,6 +1287,15 @@ class DiffuseWallpaperService : WallpaperService() {
                             val targetTreble = ((rawTreble - 4f) / 68f).coerceIn(0f, 1f)
                             val trebleEase = if (targetTreble > trebleEnergy) 0.28f else 0.10f
                             trebleEnergy += (targetTreble - trebleEnergy) * trebleEase
+
+                            if (isAdaptiveTempoEnabled && adaptiveTempoStrength > 0f) {
+                                tempoTracker.onAudioSample(
+                                    bass = targetBass,
+                                    treble = targetTreble,
+                                    uptimeMs = android.os.SystemClock.uptimeMillis(),
+                                    strength = adaptiveTempoStrength
+                                )
+                            }
                         }
                     }
                 }, captureRate, false, true)
@@ -1288,6 +1312,7 @@ class DiffuseWallpaperService : WallpaperService() {
             visualizer = null
             bassEnergy = 0f
             trebleEnergy = 0f
+            tempoTracker.reset()
         }
 
         private var cachedMarqueeTitle = ""
@@ -1713,6 +1738,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     ogFieldSource = art
                     ogFadeProgress = if (start == null) 1f else 0f
                     staticFrameDrawn = false
+                    tempoTracker.onTrackChanged()
                     android.util.Log.d("DiffuseTransition", "field ready generation=$generation interrupted=${previous != null && start !== previous}")
                 }
             }
@@ -1745,11 +1771,13 @@ class DiffuseWallpaperService : WallpaperService() {
             val fieldFade = if (isIdleField) 1f else easedFieldMix()
             val prevField = ogFieldOld?.takeIf { fieldFade < 0.999f && !it.isRecycled }
 
-            // Beat-reactive zoom border, eased smoothly with subnormal-zero cutoff so idle frames
-            // skip exp() and never thrash the GPU border uniform with denormalized 1e-38 floats.
-            val beatTarget = (((bassEnergy + trebleEnergy * fluidTreble) * userBeatPulse + surgeProgress * 0.6f) * ogUserStrength).coerceIn(0f, 1.4f)
+            // Beat-reactive zoom border scaled by adaptive BPM/energy cadence when enabled.
+            val tempoActive = isAdaptiveTempoEnabled && MusicListenerService.currentIsPlaying
+            val tempoPulse = if (tempoActive) tempoTracker.pulseMultiplier else 1f
+            val tempoResponse = if (tempoActive) tempoTracker.responseMultiplier else 1f
+            val beatTarget = (((bassEnergy + trebleEnergy * fluidTreble) * userBeatPulse * tempoPulse + surgeProgress * 0.6f) * ogUserStrength).coerceIn(0f, 1.4f)
             if (beatTarget > 0.0001f || ogBorderEased > 0.0005f) {
-                ogBorderEased += (beatTarget - ogBorderEased) * (1f - kotlin.math.exp(-ogLastDtSec * fluidResponse))
+                ogBorderEased += (beatTarget - ogBorderEased) * (1f - kotlin.math.exp(-ogLastDtSec * fluidResponse * tempoResponse))
                 if (beatTarget <= 0.0001f && ogBorderEased < 0.0005f) ogBorderEased = 0f
             } else {
                 ogBorderEased = 0f

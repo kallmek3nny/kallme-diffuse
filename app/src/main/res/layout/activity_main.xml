@@ -487,6 +487,28 @@
                         android:id="@+id/rowFluidTreble"
                         layout="@layout/item_slider" />
 
+                    <View style="@style/GlassDivider" />
+
+                    <include
+                        android:id="@+id/rowAdaptiveTempo"
+                        layout="@layout/item_switch" />
+
+                    <LinearLayout
+                        android:id="@+id/groupAdaptiveTempo"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <include
+                            android:id="@+id/rowAdaptiveTempoStrength"
+                            layout="@layout/item_slider" />
+
+                        <TextView
+                            android:id="@+id/textTempoStatus"
+                            style="@style/CardCaption"
+                            android:text="Tracks BPM &amp; song energy while music plays on the home screen." />
+                    </LinearLayout>
+
                     <Button
                         android:id="@+id/btnAudioPermission"
                         style="@style/CardButton"
