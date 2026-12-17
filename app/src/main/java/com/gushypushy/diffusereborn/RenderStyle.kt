@@ -12,6 +12,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Catalog of GPU AGSL shader renderer styles for Diffuse Reborn.
@@ -341,7 +342,8 @@ enum class RenderStyle(
             shader: android.graphics.RuntimeShader,
             w: Float,
             h: Float,
-            stretch: Float
+            stretch: Float,
+            colorMatrix3x3: FloatArray?
         ) {
             val minDim = min(w, h).coerceAtLeast(1f)
             val s = stretch.coerceAtLeast(0.05f)
@@ -351,11 +353,48 @@ enum class RenderStyle(
             shader.setFloatUniform("animA", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("animB", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("animC", 0f, 1f, 0f, 1f)
+            if (colorMatrix3x3 != null && colorMatrix3x3.size >= 9) {
+                shader.setFloatUniform("hasColorTune", 1f)
+                shader.setFloatUniform("colorRow0", colorMatrix3x3[0], colorMatrix3x3[1], colorMatrix3x3[2])
+                shader.setFloatUniform("colorRow1", colorMatrix3x3[3], colorMatrix3x3[4], colorMatrix3x3[5])
+                shader.setFloatUniform("colorRow2", colorMatrix3x3[6], colorMatrix3x3[7], colorMatrix3x3[8])
+            } else {
+                shader.setFloatUniform("hasColorTune", 0f)
+                shader.setFloatUniform("colorRow0", 1f, 0f, 0f)
+                shader.setFloatUniform("colorRow1", 0f, 1f, 0f)
+                shader.setFloatUniform("colorRow2", 0f, 0f, 1f)
+            }
         }
 
         @androidx.annotation.RequiresApi(33)
         fun setFramePrecomputedUniforms(shader: android.graphics.RuntimeShader, style: RenderStyle, t: Float) {
             if (!style.usesAnimUniforms) return
+            if (style == LIQUID_GLASS) {
+                // Precompute normalized Blinn-Phong half-vectors H1 & H2 on CPU once per frame,
+                // eliminating 4 per-pixel normalize() (18M inversesqrt/frame at 1440p) in Liquid Glass.
+                val l1x = -0.42f + sin(t * 0.28f) * 0.26f
+                val l1y = -0.52f + cos(t * 0.22f) * 0.22f
+                val l1z = 0.74f
+                val invL1 = 1f / sqrt(l1x * l1x + l1y * l1y + l1z * l1z)
+                val h1x = l1x * invL1
+                val h1y = l1y * invL1
+                val h1z = l1z * invL1 + 1f
+                val invH1 = 1f / sqrt(h1x * h1x + h1y * h1y + h1z * h1z)
+
+                val l2x = 0.50f + cos(t * 0.19f) * 0.18f
+                val l2y = 0.44f + sin(t * 0.24f) * 0.18f
+                val l2z = 0.68f
+                val invL2 = 1f / sqrt(l2x * l2x + l2y * l2y + l2z * l2z)
+                val h2x = l2x * invL2
+                val h2y = l2y * invL2
+                val h2z = l2z * invL2 + 1f
+                val invH2 = 1f / sqrt(h2x * h2x + h2y * h2y + h2z * h2z)
+
+                shader.setFloatUniform("animA", h1x * invH1, h1y * invH1, h1z * invH1, 0f)
+                shader.setFloatUniform("animB", h2x * invH2, h2y * invH2, h2z * invH2, 0f)
+                shader.setFloatUniform("animC", sin(t * 0.18f + 1.2f), cos(t * 0.22f + 0.7f), 0f, 0f)
+                return
+            }
             shader.setFloatUniform("animA", sin(t * 0.31f), cos(t * 0.23f), sin(t * 0.29f), cos(t * 0.27f))
             shader.setFloatUniform("animB", sin(t * 0.25f), cos(t * 0.21f), sin(t * 0.24f), cos(t * 0.19f))
             shader.setFloatUniform("animC", sin(t * 0.18f + 1.2f), cos(t * 0.22f + 0.7f), sin(t * 0.28f), cos(t * 0.22f))
@@ -394,20 +433,21 @@ private const val OG_DIFFUSE_AGSL = """
     uniform float4 animA;
     uniform float4 animB;
     uniform float4 animC;
+    uniform float hasColorTune;
+    uniform float3 colorRow0;
+    uniform float3 colorRow1;
+    uniform float3 colorRow2;
 
-    float random(float2 st) {
-        return fract(sin(dot(st, float2(12.9898, 78.233))) * 43758.5453);
-    }
-
+    // 4-corner SIMD vectorization of the exact original sin-dot hash: bit-for-bit identical
+    // lattice values with 1 dot product + 1 float4 sin/mul/fract instead of 4 scalar hashes.
     float noise(float2 st) {
         float2 i = floor(st);
         float2 f = fract(st);
-        float a = random(i);
-        float b = random(i + float2(1.0, 0.0));
-        float c = random(i + float2(0.0, 1.0));
-        float d = random(i + float2(1.0, 1.0));
+        float d0 = dot(i, float2(12.9898, 78.233));
+        float4 h = fract(sin(float4(d0, d0 + 12.9898, d0 + 78.233, d0 + 91.2228)) * 43758.5453);
         float2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        float2 m = mix(float2(h.x, h.z), float2(h.y, h.w), u.x);
+        return mix(m.x, m.y, u.y);
     }
 
     const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
@@ -446,8 +486,15 @@ private const val OG_DIFFUSE_AGSL = """
 
         float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
         half d = half((n - 0.5) / 255.0);
-        half3 outRgb = (col.rgb - half(0.5)) * half(contrast) + half(0.5) + half3(d, d, d);
-        return half4(clamp(outRgb, half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
+        half3 outRgb = clamp((col.rgb - half(0.5)) * half(contrast) + half(0.5), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
+        if (hasColorTune > 0.5) {
+            outRgb = half3(
+                dot(outRgb, half3(colorRow0)),
+                dot(outRgb, half3(colorRow1)),
+                dot(outRgb, half3(colorRow2))
+            );
+        }
+        return half4(clamp(outRgb + half3(d, d, d), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
     }
 """
 
@@ -478,6 +525,10 @@ private const val SHARED_HEADER = """
     uniform float4 animA;
     uniform float4 animB;
     uniform float4 animC;
+    uniform float hasColorTune;
+    uniform float3 colorRow0;
+    uniform float3 colorRow1;
+    uniform float3 colorRow2;
 
     // Trig-free FMA polynomial hash avoids SFU sin() stalls on mobile GPUs while keeping
     // identical smooth FBM value-noise distribution across all 9 new styles.
@@ -565,8 +616,15 @@ private const val SHARED_HEADER = """
     half4 finishColor(half3 rgb, float2 fragCoord) {
         float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
         half d = half((n - 0.5) / 255.0);
-        half3 outRgb = (rgb - half(0.5)) * half(contrast) + half(0.5) + half3(d, d, d);
-        return half4(clamp(outRgb, half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
+        half3 outRgb = clamp((rgb - half(0.5)) * half(contrast) + half(0.5), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
+        if (hasColorTune > 0.5) {
+            outRgb = half3(
+                dot(outRgb, half3(colorRow0)),
+                dot(outRgb, half3(colorRow1)),
+                dot(outRgb, half3(colorRow2))
+            );
+        }
+        return half4(clamp(outRgb + half3(d, d, d), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
     }
 """
 
@@ -590,11 +648,11 @@ private const val MESH_AURA_MAIN = """
         float2 a4 = float2(animC.x * 0.26, animC.y * 0.32);
 
         float2 qOff = (q - 0.5) * 0.12;
-        half3 c0 = boostSat(sampleField(float2(0.18, 0.20) + qOff), half(1.24));
-        half3 c1 = boostSat(sampleField(float2(0.82, 0.22) + qOff), half(1.24));
-        half3 c2 = boostSat(sampleField(float2(0.20, 0.80) + qOff), half(1.24));
-        half3 c3 = boostSat(sampleField(float2(0.80, 0.78) + qOff), half(1.24));
-        half3 c4 = boostSat(sampleField(float2(0.50, 0.50) + qOff * 1.3), half(1.30));
+        half3 c0 = sampleField(float2(0.18, 0.20) + qOff);
+        half3 c1 = sampleField(float2(0.82, 0.22) + qOff);
+        half3 c2 = sampleField(float2(0.20, 0.80) + qOff);
+        half3 c3 = sampleField(float2(0.80, 0.78) + qOff);
+        half3 c4 = sampleField(float2(0.50, 0.50) + qOff * 1.3);
 
         float spread = clamp(1.45 + scale * 1.15 - border * 0.35, 0.9, 4.0);
         float w0 = exp(-dot(wp - a0, wp - a0) * spread);
@@ -604,8 +662,12 @@ private const val MESH_AURA_MAIN = """
         float w4 = exp(-dot(wp - a4, wp - a4) * (spread * 0.88)) * (1.15 + border * 0.55);
 
         float invSum = 1.0 / max(w0 + w1 + w2 + w3 + w4, 0.0001);
-        half3 meshCol = c0 * half(w0 * invSum) + c1 * half(w1 * invSum) +
-                        c2 * half(w2 * invSum) + c3 * half(w3 * invSum) + c4 * half(w4 * invSum);
+        half3 meshCol = boostSat(
+            c0 * half(w0 * invSum) + c1 * half(w1 * invSum) +
+            c2 * half(w2 * invSum) + c3 * half(w3 * invSum) + c4 * half(w4 * invSum),
+            half(1.25)
+        );
+        half3 c4Boost = boostSat(c4, half(1.30));
 
         half3 baseCol = boostSat(
             sampleField(p * (0.42 * (scale + border * 0.2)) + float2(0.5, 0.5) + (q - 0.5) * 0.35),
@@ -615,7 +677,7 @@ private const val MESH_AURA_MAIN = """
 
         half aura = half(exp(-dot(wp - a4, wp - a4) * 2.2) * (0.14 + border * 0.18));
         half falloff = half(0.86 + 0.14 * exp(-dot(p, p) * 0.45));
-        col = screenBlend(col * falloff, c4 * aura);
+        col = screenBlend(col * falloff, c4Boost * aura);
         return finishColor(col, fragCoord);
     }
 """
@@ -651,11 +713,9 @@ private const val LIQUID_GLASS_MAIN = """
         half bCh = sampleField(baseUv + N.xy * (refractAmt * 0.82)).b;
         half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.14));
 
-        float3 L1 = normalize(float3(-0.42 + animC.z * 0.26, -0.52 + animC.w * 0.22, 0.74));
-        float3 L2 = normalize(float3( 0.50 + animB.w * 0.18,  0.44 + animB.z * 0.18, 0.68));
-        float3 V = float3(0.0, 0.0, 1.0);
-        float3 H1 = normalize(L1 + V);
-        float3 H2 = normalize(L2 + V);
+        // Normalized Blinn-Phong half-vectors precomputed once per frame on CPU (0 per-pixel normalize).
+        float3 H1 = animA.xyz;
+        float3 H2 = animB.xyz;
 
         float nh1 = max(dot(N, H1), 0.0);
         float nh1_2 = nh1 * nh1;

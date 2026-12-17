@@ -167,8 +167,29 @@ internal object DiffuseFieldBuilder {
     }
 
     /**
+     * Builds the 9-element row-major 3x3 RGB color-tuning matrix (saturation + Rec.709 hue +
+     * brightness) matching [buildColorTuneFilter] identically. Returns null when all controls are
+     * neutral so GPU shaders can skip the matrix multiply completely.
+     */
+    fun buildColorMatrix3x3(userSat: Float, userBright: Float, userHue: Float): FloatArray? {
+        val sat = userSat.coerceIn(0f, 2.5f)
+        val bright = userBright.coerceIn(0.2f, 2.0f)
+        val hue = userHue
+        if (abs(sat - 1f) < 0.01f && abs(bright - 1f) < 0.01f && abs(hue) < 0.5f) {
+            return null
+        }
+        val cm = buildColorMatrix(sat, bright, hue)
+        val a = cm.array
+        return floatArrayOf(
+            a[0], a[1], a[2],
+            a[5], a[6], a[7],
+            a[10], a[11], a[12]
+        )
+    }
+
+    /**
      * Collapses saturation, brightness, and Rec.709 luminance-preserving hue rotation into a
-     * single ColorMatrixColorFilter, returning null when all controls are neutral.
+     * single ColorMatrixColorFilter (used by the API < 33 Canvas fallback). Returns null when neutral.
      */
     fun buildColorTuneFilter(userSat: Float, userBright: Float, userHue: Float): ColorMatrixColorFilter? {
         val sat = userSat.coerceIn(0f, 2.5f)
@@ -177,6 +198,10 @@ internal object DiffuseFieldBuilder {
         if (abs(sat - 1f) < 0.01f && abs(bright - 1f) < 0.01f && abs(hue) < 0.5f) {
             return null
         }
+        return ColorMatrixColorFilter(buildColorMatrix(sat, bright, hue))
+    }
+
+    private fun buildColorMatrix(sat: Float, bright: Float, hue: Float): ColorMatrix {
         val cm = ColorMatrix()
         cm.setSaturation(sat)
         if (abs(hue) > 0.5f) {
@@ -209,7 +234,7 @@ internal object DiffuseFieldBuilder {
                 )
             )
         }
-        return ColorMatrixColorFilter(cm)
+        return cm
     }
 
     private fun kawaseUpPass(src: Bitmap, size: Int, p: Paint, tapMatrix: Matrix, dst: RectF): Bitmap {

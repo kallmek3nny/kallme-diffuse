@@ -89,7 +89,9 @@ class DiffuseWallpaperService : WallpaperService() {
 
         private val choreographer = Choreographer.getInstance()
         private val powerManager = getSystemService(PowerManager::class.java)
+        private val keyguardManager = getSystemService(android.app.KeyguardManager::class.java)
         private var screenOn = powerManager.isInteractive
+        private var keyguardLocked = keyguardManager?.isKeyguardLocked == true
         private var wallpaperVisible = false
         private var surfaceReady = false
         private var drawing = false
@@ -135,11 +137,17 @@ class DiffuseWallpaperService : WallpaperService() {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_ON -> {
                         screenOn = true
+                        keyguardLocked = keyguardManager?.isKeyguardLocked == true
                         updateDrawingState()
                     }
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOn = false
+                        keyguardLocked = true
                         updateDrawingState()
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        keyguardLocked = false
+                        updateEffectiveFrameRate()
                     }
                     PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
                         systemPowerSave = powerManager.isPowerSaveMode
@@ -290,6 +298,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private var userDustSize = 1.0f
         private var userDustCount = 50
         private var userGrainOpacity = 0.22f
+        private var userGrainAlpha = 4
         private var isWidgetEnabled = true
         private var userPosX = 0.5f
         private var userPosY = 0.5f
@@ -384,8 +393,10 @@ class DiffuseWallpaperService : WallpaperService() {
         private var ogBackdropBitmap: Bitmap? = null
         private var ogBackdropSource: Bitmap? = null
         // --- REAL OG DIFFUSE (blurred-album field warped by FBM noise, à la the original GL app) ---
-        // Colour tuning (saturation / brightness / hue) applied to the field as one ColorMatrix.
+        // Colour tuning (saturation / brightness / hue) folded directly into the GPU shader as a
+        // 3x3 FP16 matrix (zero Skia ColorMatrixColorFilter post-pass); ColorFilter kept for API < 33 fallback.
         private var ogTuneFilter: android.graphics.ColorMatrixColorFilter? = null
+        private var ogColorMatrix3x3: FloatArray? = null
         private var ogFieldSource: Bitmap? = null   // the album art this field was built from
         private var ogFieldNew: Bitmap? = null       // current blurred field
         private var ogFieldOld: Bitmap? = null       // previous field (for crossfade)
@@ -441,7 +452,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private var idleFieldBitmap: Bitmap? = null
         private var idleFieldColors: List<Int> = emptyList()
         private val ogFieldPaint = Paint().apply {
-            isAntiAlias = true
+            isAntiAlias = false
             isFilterBitmap = true
             isDither = true
         }
@@ -545,6 +556,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 val screenFilter = IntentFilter().apply {
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_USER_PRESENT)
                     addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                     addAction(Intent.ACTION_BATTERY_LOW)
                     addAction(Intent.ACTION_BATTERY_OKAY)
@@ -952,6 +964,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 vignetteShaderH = 0
             }
             userGrainOpacity = prefs.getIntCompat("grain", 22).toFloat() / 100f
+            userGrainAlpha = (userGrainOpacity * 20f).toInt().coerceIn(0, 28)
 
             // --- Now Playing overlay ---
             isWidgetEnabled = prefs.getBooleanCompat("widget_on", true)
@@ -1039,7 +1052,7 @@ class DiffuseWallpaperService : WallpaperService() {
 
         private fun computeEffectiveFps(): Float {
             var capped = TARGET_FPS
-            if (isPowerSaver || systemPowerSave || batteryLow) capped = min(capped, 30f)
+            if (isPowerSaver || systemPowerSave || batteryLow || keyguardLocked) capped = min(capped, 30f)
             if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
                 capped = min(capped, 20f)
             } else if (thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) {
@@ -1193,7 +1206,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 return
             }
 
-            if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 500_000L) {
+            if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 2_000_000L) {
                 ogLastDtSec = ogPendingDtSec
                 ogPendingDtSec = 0f
                 draw()
@@ -1201,7 +1214,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 staticFrameDrawn = isVisuallyStatic
             }
 
-            // Leave tight 4ms scheduling slack so capped frame rates (24-30fps) do not wake 1-2 vsyncs early.
+            // Leave tight 4ms scheduling slack so capped frame rates (20-30fps) do not wake 1-2 vsyncs early.
             val nextFrameInMs = ((lastDrawTimeNs + frameIntervalNs - System.nanoTime()) / 1_000_000L - 4L).coerceAtLeast(0L)
             choreographer.postFrameCallbackDelayed(this, nextFrameInMs)
         }
@@ -1211,6 +1224,7 @@ class DiffuseWallpaperService : WallpaperService() {
             wallpaperVisible = visible
             if (visible) {
                 screenOn = powerManager.isInteractive
+                keyguardLocked = keyguardManager?.isKeyguardLocked == true
                 refreshAudioPermissionCache()
             }
             updateDrawingState()
@@ -1731,10 +1745,15 @@ class DiffuseWallpaperService : WallpaperService() {
             val fieldFade = if (isIdleField) 1f else easedFieldMix()
             val prevField = ogFieldOld?.takeIf { fieldFade < 0.999f && !it.isRecycled }
 
-            // Beat-reactive zoom border, eased exactly like the original: border += (target - border)
-            // * deltaTime * 1.0f. Time-based, not per-frame, so it drifts at the same rate as the GL app.
+            // Beat-reactive zoom border, eased smoothly with subnormal-zero cutoff so idle frames
+            // skip exp() and never thrash the GPU border uniform with denormalized 1e-38 floats.
             val beatTarget = (((bassEnergy + trebleEnergy * fluidTreble) * userBeatPulse + surgeProgress * 0.6f) * ogUserStrength).coerceIn(0f, 1.4f)
-            ogBorderEased += (beatTarget - ogBorderEased) * (1f - kotlin.math.exp(-ogLastDtSec * fluidResponse))
+            if (beatTarget > 0.0001f || ogBorderEased > 0.0005f) {
+                ogBorderEased += (beatTarget - ogBorderEased) * (1f - kotlin.math.exp(-ogLastDtSec * fluidResponse))
+                if (beatTarget <= 0.0001f && ogBorderEased < 0.0005f) ogBorderEased = 0f
+            } else {
+                ogBorderEased = 0f
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated && !ogWarpFailed) {
                 try {
@@ -1849,7 +1868,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("offsetX", fluidOffsetX)
                 shader.setFloatUniform("offsetY", fluidOffsetY)
                 shader.setFloatUniform("contrast", fluidContrast)
-                RenderStyle.setStaticPrecomputedUniforms(shader, w, h, fluidStretch)
+                RenderStyle.setStaticPrecomputedUniforms(shader, w, h, fluidStretch, ogColorMatrix3x3)
                 if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
                 if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
                 fluidTravelX = cos(fluidDirection)
@@ -1875,10 +1894,9 @@ class DiffuseWallpaperService : WallpaperService() {
             }
             shader.setFloatUniform("clockCos", cos(morphedTime))
             ogFieldPaint.shader = shader
-            ogFieldPaint.colorFilter = ogTuneFilter
+            ogFieldPaint.colorFilter = null
             canvas.drawRect(0f, 0f, w, h, ogFieldPaint)
             ogFieldPaint.shader = null
-            ogFieldPaint.colorFilter = null
         }
 
         /** Reuse the shader wrappers bound to RuntimeShader children instead of allocating two per frame. */
@@ -1910,7 +1928,9 @@ class DiffuseWallpaperService : WallpaperService() {
          * nothing.
          */
         private fun buildOgTuneFilter() {
+            ogColorMatrix3x3 = DiffuseFieldBuilder.buildColorMatrix3x3(userSat, userBright, userHue)
             ogTuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, userBright, userHue)
+            ogUniformsDirty = true
         }
 
         private fun drawOgFieldFallback(canvas: Canvas, w: Float, h: Float, field: Bitmap) {
@@ -2374,14 +2394,18 @@ class DiffuseWallpaperService : WallpaperService() {
          * calls per frame) to keep Skia command submission lean while preserving the exact look.
          */
         private fun drawOgGrain(canvas: Canvas, w: Float, h: Float) {
-            val grainAlpha = (userGrainOpacity * 20f).toInt().coerceIn(0, 28)
+            val grainAlpha = userGrainAlpha
             if (grainAlpha <= 0 || w <= 0f || h <= 0f) return
             grainPaint.alpha = grainAlpha
             val tx = time * 17f
             val ty = time * 11f
+            val invW = 1f / w
+            val invH = 1f / h
             for (i in 0 until 36) {
-                grainPoints[i * 2] = (i * 97f + tx) % w
-                grainPoints[i * 2 + 1] = (i * 181f + ty) % h
+                val rx = i * 97f + tx
+                val ry = i * 181f + ty
+                grainPoints[i * 2] = rx - kotlin.math.floor(rx * invW) * w
+                grainPoints[i * 2 + 1] = ry - kotlin.math.floor(ry * invH) * h
             }
             canvas.drawPoints(grainPoints, grainPaint)
         }

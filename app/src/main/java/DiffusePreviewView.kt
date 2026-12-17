@@ -130,6 +130,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var userHue = 0f
     private var lastTune = Triple(Float.NaN, Float.NaN, Float.NaN)
     private var tuneFilter: ColorMatrixColorFilter? = null
+    private var colorMatrix3x3: FloatArray? = null
 
     private var fluidTurbulence = 1f
     private var fluidComplexity = 3f
@@ -162,7 +163,7 @@ class DiffusePreviewView @JvmOverloads constructor(
 
     // Paints & Canvas fallback helpers
     private val fieldPaint = Paint().apply {
-        isAntiAlias = true
+        isAntiAlias = false
         isFilterBitmap = true
         isDither = true
     }
@@ -241,6 +242,7 @@ class DiffusePreviewView @JvmOverloads constructor(
         userHue = prefs.getIntCompat("hue_shift", 0).toFloat()
         val tune = Triple(userSat, userBright, userHue)
         if (tune != lastTune) {
+            colorMatrix3x3 = DiffuseFieldBuilder.buildColorMatrix3x3(userSat, userBright, userHue)
             tuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, userBright, userHue)
             lastTune = tune
         }
@@ -427,7 +429,7 @@ class DiffusePreviewView @JvmOverloads constructor(
             shader.setFloatUniform("offsetX", fluidOffsetX)
             shader.setFloatUniform("offsetY", fluidOffsetY)
             shader.setFloatUniform("contrast", fluidContrast)
-            RenderStyle.setStaticPrecomputedUniforms(shader, w, h, fluidStretch)
+            RenderStyle.setStaticPrecomputedUniforms(shader, w, h, fluidStretch, colorMatrix3x3)
             if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
             if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
             shaderWidth = w
@@ -453,10 +455,9 @@ class DiffusePreviewView @JvmOverloads constructor(
         shader.setFloatUniform("clockCos", cos(morphedTime))
 
         fieldPaint.shader = shader
-        fieldPaint.colorFilter = tuneFilter
+        fieldPaint.colorFilter = null
         canvas.drawRect(0f, 0f, w, h, fieldPaint)
         fieldPaint.shader = null
-        fieldPaint.colorFilter = null
     }
 
     private fun drawCanvasFallback(canvas: Canvas, w: Float, h: Float, field: Bitmap, borderValue: Float) {

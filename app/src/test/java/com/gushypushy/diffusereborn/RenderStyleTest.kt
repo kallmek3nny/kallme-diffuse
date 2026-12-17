@@ -31,7 +31,11 @@ class RenderStyleTest {
         "uniform float2 uvBias;",
         "uniform float4 animA;",
         "uniform float4 animB;",
-        "uniform float4 animC;"
+        "uniform float4 animC;",
+        "uniform float hasColorTune;",
+        "uniform float3 colorRow0;",
+        "uniform float3 colorRow1;",
+        "uniform float3 colorRow2;"
     )
 
     private val forbiddenTokens = listOf(
