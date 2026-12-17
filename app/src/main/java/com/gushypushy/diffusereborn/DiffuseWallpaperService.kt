@@ -1078,9 +1078,9 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogBorderEased > 0.008f
             if (transientBurst) return capped
             if (!MusicListenerService.currentIsPlaying) {
-                // Paused & visually settled: at 16% slow drift, 20 fps moves < 0.4 px/frame
-                // (indistinguishable to the eye) and cuts GPU + LTPO OLED draw by ~67% vs 60 fps.
-                return min(capped, 20f)
+                // Keep paused motion silky smooth (24 fps at low idle speed, 30 fps if user raised idle motion).
+                val pausedCap = if (fluidPausedSpeed <= 0.22f) 24f else 30f
+                return min(capped, pausedCap)
             }
             // Dreamy/slow drift while playing without active beat pulse looks identical at 30 fps.
             if (ogSpeedEased < 0.075f) return min(capped, 30f)

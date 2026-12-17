@@ -74,7 +74,7 @@ internal object DiffuseFieldBuilder {
     fun buildField(art: Bitmap, fieldPx: Int): Bitmap? {
         if (art.isRecycled || fieldPx <= 0) return null
         return try {
-            val downSteps = intArrayOf(64, 16, 8)
+            val downSteps = intArrayOf(128, 64, 32, 16, 8)
             val paint = Paint().apply {
                 isAntiAlias = true
                 isFilterBitmap = true

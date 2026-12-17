@@ -441,16 +441,27 @@ private const val OG_DIFFUSE_AGSL = """
     uniform float3 colorRow2;
     uniform float transitionMode;
 
-    // 4-corner SIMD vectorization of the exact original sin-dot hash: bit-for-bit identical
-    // lattice values with 1 dot product + 1 float4 sin/mul/fract instead of 4 scalar hashes.
+    // Exact-integer 4-corner SIMD polynomial hash + C2 quintic interpolation:
+    // Adjacent cells evaluate the exact same bitwise integer coordinates for shared corners,
+    // guaranteeing zero hard lattice seams or curvature creases at any timeScaled value.
     float noise(float2 st) {
         float2 i = floor(st);
         float2 f = fract(st);
-        float d0 = dot(i, float2(12.9898, 78.233));
-        float4 h = fract(sin(float4(d0, d0 + 12.9898, d0 + 78.233, d0 + 91.2228)) * 43758.5453);
-        float2 u = f * f * (3.0 - 2.0 * f);
+        float4 x = float4(i.x, i.x + 1.0, i.x, i.x + 1.0);
+        float4 y = float4(i.y, i.y, i.y + 1.0, i.y + 1.0);
+        float4 p = fract(x * 0.1031) + fract(y * 0.1618034);
+        float4 q = fract(x * 0.0973 + y * 0.1319);
+        float4 r = p * (q + 33.33) + q * 19.19;
+        float4 h = fract(r * (p + q + 0.5));
+        float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
         float2 m = mix(float2(h.x, h.z), float2(h.y, h.w), u.x);
         return mix(m.x, m.y, u.y);
+    }
+
+    // Smooth C1 mirrored reflection prevents hard clamp smears at high Field Scale values.
+    float2 foldFieldUv(float2 uv) {
+        float2 m = abs(fract(uv * 0.5 + 0.5) * 2.0 - 1.0);
+        return m * m * (3.0 - 2.0 * m);
     }
 
     const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
@@ -509,7 +520,7 @@ private const val OG_DIFFUSE_AGSL = """
         r -= 0.5;
         r = float2(rotation.x * r.x - rotation.y * r.y, rotation.y * r.x + rotation.x * r.y) + 0.5;
         r = (r - float2(0.5, 0.5)) * (scale + border) + float2(0.5, 0.5);
-        float2 tc = clamp(r + float2(offsetX, offsetY), 0.0, 1.0) * fieldRes;
+        float2 tc = foldFieldUv(r + float2(offsetX, offsetY)) * (fieldRes - float2(1.0, 1.0)) + float2(0.5, 0.5);
         half4 col = field.eval(tc);
 
         if (fieldMix < 0.999) {
@@ -592,9 +603,14 @@ private const val SHARED_HEADER = """
         float4 q = fract(x * 0.0973 + y * 0.1319);
         float4 r = p * (q + 33.33) + q * 19.19;
         float4 h = fract(r * (p + q + 0.5));
-        float2 u = f * f * (3.0 - 2.0 * f);
+        float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
         float2 m = mix(float2(h.x, h.z), float2(h.y, h.w), u.x);
         return mix(m.x, m.y, u.y);
+    }
+
+    float2 foldFieldUv(float2 uv) {
+        float2 m = abs(fract(uv * 0.5 + 0.5) * 2.0 - 1.0);
+        return m * m * (3.0 - 2.0 * m);
     }
 
     const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
@@ -662,7 +678,7 @@ private const val SHARED_HEADER = """
     // Native FP16 (half3) color pipeline halves GPU color register pressure & doubles ALU
     // throughput on mobile Adreno/Mali/Xclipse GPUs while remaining visually identical to FP32.
     half3 sampleField(float2 uv, half txMix) {
-        float2 tc = clamp(uv + float2(offsetX, offsetY), 0.0, 1.0) * fieldRes;
+        float2 tc = foldFieldUv(uv + float2(offsetX, offsetY)) * (fieldRes - float2(1.0, 1.0)) + float2(0.5, 0.5);
         half4 col = field.eval(tc);
         if (fieldMix < 0.999) {
             half4 prev = fieldOld.eval(tc);

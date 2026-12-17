@@ -160,6 +160,53 @@ class RenderStyleTest {
         assertEquals(TransitionStyle.CROSSFADE, TransitionStyle.fromPreference("unknown"))
     }
 
+    @Test
+    fun noiseAndFoldUvAreContinuousAcrossCellAndEdgeBoundaries() {
+        fun fract(v: Float): Float = v - kotlin.math.floor(v)
+        fun evalNoise(sx: Float, sy: Float): Float {
+            val ix = kotlin.math.floor(sx)
+            val iy = kotlin.math.floor(sy)
+            val fx = sx - ix
+            val fy = sy - iy
+            fun hashCorner(x: Float, y: Float): Float {
+                val p = fract(x * 0.1031f) + fract(y * 0.1618034f)
+                val q = fract(x * 0.0973f + y * 0.1319f)
+                val r = p * (q + 33.33f) + q * 19.19f
+                return fract(r * (p + q + 0.5f))
+            }
+            val a = hashCorner(ix, iy)
+            val b = hashCorner(ix + 1f, iy)
+            val c = hashCorner(ix, iy + 1f)
+            val d = hashCorner(ix + 1f, iy + 1f)
+            val ux = fx * fx * fx * (fx * (fx * 6f - 15f) + 10f)
+            val uy = fy * fy * fy * (fy * (fy * 6f - 15f) + 10f)
+            val m0 = a + (b - a) * ux
+            val m1 = c + (d - c) * ux
+            return m0 + (m1 - m0) * uy
+        }
+        fun foldUv(v: Float): Float {
+            val m = kotlin.math.abs(fract(v * 0.5f + 0.5f) * 2f - 1f)
+            return m * m * (3f - 2f * m)
+        }
+
+        val eps = 0.0005f
+        for (k in intArrayOf(-500, -17, -1, 0, 1, 13, 128, 2500, 9999)) {
+            val left = evalNoise(k - eps, 7.37f)
+            val right = evalNoise(k + eps, 7.37f)
+            assertTrue("X seam jump at $k: |$left - $right|", kotlin.math.abs(left - right) < 0.002f)
+
+            val below = evalNoise(3.61f, k - eps)
+            val above = evalNoise(3.61f, k + eps)
+            assertTrue("Y seam jump at $k: |$below - $above|", kotlin.math.abs(below - above) < 0.002f)
+        }
+        for (edge in floatArrayOf(-1f, 0f, 1f, 2f)) {
+            val a = foldUv(edge - eps)
+            val b = foldUv(edge + eps)
+            assertTrue("Fold UV seam at $edge: |$a - $b|", kotlin.math.abs(a - b) < 0.001f)
+            assertTrue("Fold UV out of [0,1]", a in 0f..1f && b in 0f..1f)
+        }
+    }
+
     private fun assertBalancedDelimiters(name: String, src: String) {
         var braces = 0
         var parens = 0
