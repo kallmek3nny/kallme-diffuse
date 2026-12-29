@@ -88,6 +88,11 @@ class MainActivity : Activity() {
     private lateinit var topHeaderBar: View
     private lateinit var batteryStatusView: TextView
     private lateinit var tempoStatusView: TextView
+    private lateinit var recentPalettesSection: View
+    private lateinit var recentPalettesRow: LinearLayout
+    private lateinit var recentVibesHeader: TextView
+    private lateinit var btnUnpinVibe: TextView
+    private var lastHistoryVersion = -1L
     private var activeTabIndex = 0
     private var activityResumed = false
     private var isFullscreenPeek = false
@@ -177,6 +182,8 @@ class MainActivity : Activity() {
         SwitchSetting(R.id.rowCenterArt, "center_art_on", "Center artwork", "Show the current cover in the wallpaper.", groupId = R.id.groupCenterArt),
         SwitchSetting(R.id.rowWidget, "widget_on", "Now-playing overlay", "Show the track title and artist.", defaultValue = true, groupId = R.id.groupWidget),
         SwitchSetting(R.id.rowPowerSaver, "power_saver", "Power saver", "Cap wallpaper at 30 fps. Paused screens also auto-throttle to 24 fps."),
+        SwitchSetting(R.id.rowChargingPulse, "charging_pulse", "Charging pulse", "Fire a crystal refractive wave when plugging in a charger.", defaultValue = true),
+        SwitchSetting(R.id.rowOledShield, "oled_low_battery_shield", "Low-battery OLED shield", "Dim brightness, deepen OLED blacks, and pause audio below 15%.", defaultValue = true),
         SwitchSetting(R.id.rowForceDark, "force_dark_icons", "Dark system icons", "Use dark launcher icons when supported."),
         SwitchSetting(R.id.rowDebug, "debug_mode", "Show frame rate", "Display renderer frame rate on the wallpaper.")
     )
@@ -246,6 +253,11 @@ class MainActivity : Activity() {
         topHeaderBar = findViewById(R.id.topHeaderBar)
         batteryStatusView = findViewById(R.id.textBatteryStatus)
         tempoStatusView = findViewById(R.id.textTempoStatus)
+        recentPalettesSection = findViewById(R.id.recentPalettesSection)
+        recentPalettesRow = findViewById(R.id.recentPalettesRow)
+        recentVibesHeader = findViewById(R.id.textRecentVibesHeader)
+        btnUnpinVibe = findViewById(R.id.btnUnpinVibe)
+        PaletteHistoryStore.ensureLoaded(this)
 
         // Pace the blurred background at 30 fps during settings browsing to halve preview GPU work;
         // Full-Screen Peek temporarily restores 60 fps and clears the frosted blur.
@@ -999,7 +1011,9 @@ class MainActivity : Activity() {
             toggle.setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(setting.key, checked).apply()
                 setting.groupId?.let { updateExpandableGroup(it, checked, animate = true) }
-                if (setting.key == "power_saver") refreshBatteryStatus()
+                if (setting.key == "power_saver" || setting.key == "oled_low_battery_shield" || setting.key == "charging_pulse") {
+                    refreshBatteryStatus()
+                }
             }
             row.setOnClickListener { toggle.toggle() }
         }
@@ -1032,11 +1046,17 @@ class MainActivity : Activity() {
 
     private fun refreshBatteryStatus() {
         val powerSaver = prefs.getBooleanCompat("power_saver", false)
+        val oledShieldOn = prefs.getBooleanCompat("oled_low_battery_shield", true)
         val fpsCap = if (powerSaver) 30 else prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60)
         val layers = prefs.getIntCompat("fluid_detail", 3).coerceIn(1, 5)
         val fpsLabel = if (fpsCap <= 24) "${fpsCap} fps" else "24–${fpsCap} fps"
         val modeTag = if (powerSaver) "Eco" else "Adaptive"
-        batteryStatusView.text = "$modeTag $fpsLabel · ${layers}L FP16 shaders · Auto-sleep audio & pocket guard"
+        val shieldTag = when {
+            DiffuseWallpaperService.liveOledShieldActive -> "OLED shield ACTIVE"
+            oledShieldOn -> "OLED shield <15%"
+            else -> "OLED shield off"
+        }
+        batteryStatusView.text = "$modeTag $fpsLabel · ${layers}L FP16 · $shieldTag"
     }
 
     private fun updateExpandableGroup(groupId: Int, expanded: Boolean, animate: Boolean) {
@@ -1113,6 +1133,24 @@ class MainActivity : Activity() {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             requestPinHomeWidget()
         }
+        findViewById<Button>(R.id.btnLaunchDeskMode)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            startActivity(Intent(this, DeskModeActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnDreamSettings)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }
+                .onFailure {
+                    showToast("Open Android Settings → Display → Screen saver and choose Diffuse Desk Stand.")
+                }
+        }
+        btnUnpinVibe.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            PaletteHistoryStore.unpin(this)
+            refreshNowPlaying()
+            previewShowcase.triggerPulse(0.65f)
+            showToast("Returned to live album colors")
+        }
         findViewById<Button>(R.id.btnWhitelist).setOnClickListener { showAppFilterDialog(allowList = true) }
         findViewById<Button>(R.id.btnBlacklist).setOnClickListener { showAppFilterDialog(allowList = false) }
         findViewById<Button>(R.id.btnSavePreset).setOnClickListener { showSavePresetDialog() }
@@ -1181,37 +1219,48 @@ class MainActivity : Activity() {
     }
 
     private fun refreshNowPlaying() {
+        val pinned = PaletteHistoryStore.getPinned(this)
         val rawTitle = MusicListenerService.currentTitle.trim()
         val waiting = rawTitle.isBlank() || rawTitle == "Diffuse Reborn" || rawTitle == "Waiting for music..."
-        titleView.text = if (waiting) "Nothing playing" else rawTitle
-        liveDot.alpha = if (!waiting && MusicListenerService.currentIsPlaying) 1f else 0.30f
+        titleView.text = when {
+            !waiting -> rawTitle
+            pinned != null -> pinned.title
+            else -> "Nothing playing"
+        }
+        liveDot.alpha = if ((!waiting && MusicListenerService.currentIsPlaying) || pinned != null) 1f else 0.30f
 
         val artist = MusicListenerService.currentArtist.trim()
         artistView.text = when {
-            waiting -> "Play music to mirror its palette"
-            artist.isBlank() || artist == "Waiting for music..." -> "Now playing"
-            MusicListenerService.currentIsPlaying -> artist
-            else -> "$artist  ·  Paused"
+            !waiting && artist.isNotBlank() && artist != "Waiting for music..." ->
+                if (MusicListenerService.currentIsPlaying) artist else "$artist  ·  Paused"
+            !waiting -> "Now playing"
+            pinned != null -> if (pinned.artist.isNotBlank()) "Pinned  ·  ${pinned.artist}" else "Pinned vibe"
+            else -> "Play music to mirror its palette"
         }
 
-        val art = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
+        val art = if (waiting && pinned != null) {
+            PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
+        } else {
+            MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
+        }
         if (art !== lastArtwork) {
             if (art == null) albumArtView.setImageResource(R.drawable.ic_music_placeholder)
             else albumArtView.setImageBitmap(art)
             lastArtwork = art
         }
 
-        paletteSwatches.visibility = if (waiting) View.GONE else View.VISIBLE
+        val colors = pinned?.colors ?: MusicListenerService.currentColors
+        val showSwatches = !waiting || pinned != null
+        paletteSwatches.visibility = if (showSwatches) View.VISIBLE else View.GONE
         mediaControlsRow.visibility = if (waiting) View.GONE else View.VISIBLE
         btnMediaPlayPause.setImageResource(
             if (MusicListenerService.currentIsPlaying) R.drawable.ic_pause else R.drawable.ic_play
         )
-        val colors = MusicListenerService.currentColors
         if (colors != lastPalette) {
             renderPalette(colors)
             lastPalette = colors.toList()
         }
-        val dotTint = if (!waiting) {
+        val dotTint = if (showSwatches) {
             DiffuseFieldBuilder.accentHighlightColor(colors)
         } else {
             0xFF83E6B2.toInt()
@@ -1242,6 +1291,99 @@ class MainActivity : Activity() {
             }
         }
         albumArtView.alpha = if (art == null) 0.65f else 1f
+        if (PaletteHistoryStore.stateVersion != lastHistoryVersion) {
+            refreshRecentPalettes()
+        }
+    }
+
+    private fun refreshRecentPalettes() {
+        lastHistoryVersion = PaletteHistoryStore.stateVersion
+        val history = PaletteHistoryStore.getHistory(this)
+        val pinned = PaletteHistoryStore.getPinned(this)
+        val items = if (pinned != null && history.none { it.id == pinned.id }) {
+            listOf(pinned) + history
+        } else {
+            history
+        }
+
+        if (items.isEmpty()) {
+            recentPalettesSection.visibility = View.GONE
+            return
+        }
+        recentPalettesSection.visibility = View.VISIBLE
+        if (pinned != null) {
+            recentVibesHeader.text = "PINNED  ·  ${pinned.title.uppercase(Locale.getDefault())}"
+            btnUnpinVibe.visibility = View.VISIBLE
+        } else {
+            recentVibesHeader.text = "RECENT VIBES  ·  TAP TO PIN"
+            btnUnpinVibe.visibility = View.GONE
+        }
+
+        recentPalettesRow.removeAllViews()
+        for ((index, snap) in items.withIndex()) {
+            val isPinned = pinned?.id == snap.id
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(9), dp(6), dp(11), dp(6))
+                setBackgroundResource(
+                    if (isPinned) R.drawable.liquid_glass_tab_selected else R.drawable.liquid_chip_bg
+                )
+                contentDescription = if (isPinned) "Pinned vibe ${snap.title}. Tap to unpin." else "Pin vibe ${snap.title}"
+            }
+
+            val c0 = snap.colors.getOrElse(0) { 0xFF6B8EF7.toInt() }
+            val c1 = snap.colors.getOrElse(1) { c0 }
+            val orb = View(this).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(c0, c1)
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(1), if (isPinned) 0xE6FFFFFF.toInt() else 0x80FFFFFF.toInt())
+                }
+            }
+            chip.addView(orb, LinearLayout.LayoutParams(dp(14), dp(14)))
+
+            val label = TextView(this).apply {
+                text = snap.title
+                setTextColor(if (isPinned) 0xFFFFFFFF.toInt() else 0xDDFFFFFF.toInt())
+                textSize = 11.5f
+                typeface = android.graphics.Typeface.create(
+                    "sans-serif-medium",
+                    if (isPinned) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+                )
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = dp(104)
+            }
+            chip.addView(
+                label,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(7) }
+            )
+
+            chip.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                val nowPinned = PaletteHistoryStore.togglePin(this, snap)
+                refreshNowPlaying()
+                previewShowcase.triggerPulse(0.75f)
+                previewView.triggerPulse(0.6f)
+                showToast(if (nowPinned) "Pinned \"${snap.title}\"" else "Returned to live album colors")
+            }
+
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (index > 0) marginStart = dp(7)
+            }
+            recentPalettesRow.addView(chip, lp)
+        }
     }
 
     private fun renderPalette(colors: List<Int>) {

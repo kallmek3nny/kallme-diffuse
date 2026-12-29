@@ -40,6 +40,27 @@
             android:label="Diffuse (Classic)"
             android:theme="@style/Theme.DiffuseReborn" />
 
+        <activity
+            android:name=".DeskModeActivity"
+            android:exported="false"
+            android:label="Diffuse Desk Stand"
+            android:theme="@style/Theme.DiffuseReborn" />
+
+        <service
+            android:name=".DiffuseDreamService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Diffuse Desk Stand"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.dream"
+                android:resource="@xml/diffuse_dream_info" />
+        </service>
+
         <service
             android:name=".DiffuseWallpaperService"
             android:label="Diffuse Reborn"

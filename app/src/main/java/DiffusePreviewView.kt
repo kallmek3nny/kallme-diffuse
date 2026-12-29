@@ -52,8 +52,8 @@ class DiffusePreviewView @JvmOverloads constructor(
             }, "diffuse-preview-field").apply { isDaemon = true }
         }
         private val mainHandler = Handler(Looper.getMainLooper())
-        @Volatile private var cachedArtSource: Bitmap? = null
-        @Volatile private var buildingArtSource: Bitmap? = null
+        @Volatile private var cachedFieldKey: Any? = null
+        @Volatile private var buildingFieldKey: Any? = null
         @Volatile private var cachedArtField: Bitmap? = null
         @Volatile private var prevArtField: Bitmap? = null
         @Volatile private var fieldReadyUptimeMs: Long = 0L
@@ -62,26 +62,29 @@ class DiffusePreviewView @JvmOverloads constructor(
         private var cachedIdleColors: List<Int> = emptyList()
         private var cachedIdleField: Bitmap? = null
 
-        fun requestArtField(art: Bitmap?) {
-            if (art == null || art.isRecycled) return
-            if (cachedArtSource === art && cachedArtField != null) return
-            if (buildingArtSource === art) return
+        fun requestField(key: Any, art: Bitmap?, fallbackColors: List<Int>) {
+            if (cachedFieldKey == key && cachedArtField?.isRecycled == false) return
+            if (buildingFieldKey == key) return
 
-            buildingArtSource = art
+            buildingFieldKey = key
             val gen = ++buildGeneration
             fieldExecutor.execute {
                 if (gen != buildGeneration) return@execute
-                val built = DiffuseFieldBuilder.buildField(art, PREVIEW_FIELD_PX)
+                val built = if (art != null && !art.isRecycled) {
+                    DiffuseFieldBuilder.buildField(art, PREVIEW_FIELD_PX)
+                } else {
+                    DiffuseFieldBuilder.buildIdleField(fallbackColors, PREVIEW_FIELD_PX)
+                }
                 mainHandler.post {
-                    if (gen != buildGeneration || MusicListenerService.currentAlbumArt !== art) {
-                        if (gen == buildGeneration) buildingArtSource = null
+                    if (gen != buildGeneration) {
+                        if (gen == buildGeneration) buildingFieldKey = null
                         return@post
                     }
-                    buildingArtSource = null
+                    buildingFieldKey = null
                     if (built == null) return@post
                     prevArtField = cachedArtField ?: cachedIdleField
                     cachedArtField = built
-                    cachedArtSource = art
+                    cachedFieldKey = key
                     fieldReadyUptimeMs = android.os.SystemClock.uptimeMillis()
                 }
             }
@@ -178,6 +181,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     private val fallbackMatrix = Matrix()
 
     init {
+        PaletteHistoryStore.ensureLoaded(context)
         updateSettings()
     }
 
@@ -365,11 +369,23 @@ class DiffusePreviewView @JvmOverloads constructor(
         val h = screenH
         if (w <= 0f || h <= 0f) return
 
-        val art = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
-        requestArtField(art)
+        val pinned = PaletteHistoryStore.pinnedSnapshot
+        val effectiveColors = pinned?.colors ?: MusicListenerService.currentColors
+        if (pinned != null) {
+            val pinnedArt = PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
+            val key: Any = pinnedArt ?: "pinned:${pinned.id}"
+            requestField(key, pinnedArt, pinned.colors)
+        } else {
+            val art = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
+            if (art != null) {
+                requestField(art, art, effectiveColors)
+            } else if (cachedFieldKey is String && (cachedFieldKey as String).startsWith("pinned:")) {
+                requestField("idle:${effectiveColors.hashCode()}", null, effectiveColors)
+            }
+        }
 
         val albumField = cachedArtField?.takeUnless { it.isRecycled }
-        val field = albumField ?: getIdleField(MusicListenerService.currentColors)
+        val field = albumField ?: getIdleField(effectiveColors)
         if (field == null || field.isRecycled) {
             canvas.drawColor(Color.rgb(18, 24, 38))
             return
@@ -530,7 +546,7 @@ class DiffusePreviewView @JvmOverloads constructor(
             h = h,
             clock = noiseClock * fluidMorph,
             pulse = borderValue * 2.5f,
-            colors = MusicListenerService.currentColors,
+            colors = PaletteHistoryStore.pinnedSnapshot?.colors ?: MusicListenerService.currentColors,
             paint = fallbackPaint,
             path = fallbackPath
         )

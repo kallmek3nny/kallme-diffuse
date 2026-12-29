@@ -73,6 +73,11 @@ class DiffuseWallpaperService : WallpaperService() {
         private const val OG_TIME_WRAP = 10000f
         private const val OG_BORDER_EASE = 1.0f
 
+        const val ACTION_CHARGE_PULSE = "com.gushypushy.diffusereborn.ACTION_CHARGE_PULSE"
+
+        @Volatile var liveOledShieldActive: Boolean = false
+            private set
+
         // Shared LITTLE-core background worker across all engine instances (preview + home screen)
         // so album-art Kawase blur builds never wake big CPU cores or spawn extra idle threads.
         private val sharedFieldExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
@@ -111,20 +116,33 @@ class DiffuseWallpaperService : WallpaperService() {
         private val BLOB_COUNT = 8
         private val destRect = RectF()
 
-        // --- SURGE LOGIC (Visual Flash Only) ---
+        // --- SURGE & CHARGING PULSE LOGIC ---
         private var surgeProgress = 0f
+        private var chargePulseProgress = 0f
+        private val chargePulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            isDither = true
+        }
         private val surgeReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == MusicListenerService.ACTION_SURGE) {
-                    surgeProgress = 1.0f
-                    staticFrameDrawn = false
+                when (intent?.action) {
+                    MusicListenerService.ACTION_SURGE -> {
+                        surgeProgress = 1.0f
+                        staticFrameDrawn = false
+                    }
+                    ACTION_CHARGE_PULSE -> triggerChargePulse()
                 }
             }
         }
 
         // --- SCREEN, BATTERY & THERMAL RECEIVERS ---
+        private val batteryManager = getSystemService(android.os.BatteryManager::class.java)
         private var systemPowerSave = powerManager.isPowerSaveMode
         private var batteryLow = false
+        private var isCharging = false
+        private var isChargingPulseEnabled = true
+        private var isOledShieldEnabled = true
+        private var lastOledShieldActive = false
+        private var lastPinnedStateVersion = -1L
         private var thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { powerManager.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
         } else {
@@ -158,14 +176,58 @@ class DiffuseWallpaperService : WallpaperService() {
                     }
                     Intent.ACTION_BATTERY_LOW -> {
                         batteryLow = true
-                        updateEffectiveFrameRate()
+                        syncBatteryShieldState()
                     }
                     Intent.ACTION_BATTERY_OKAY -> {
                         batteryLow = false
-                        updateEffectiveFrameRate()
+                        syncBatteryShieldState()
+                    }
+                    Intent.ACTION_POWER_CONNECTED -> {
+                        isCharging = true
+                        syncBatteryShieldState()
+                        if (isChargingPulseEnabled) triggerChargePulse()
+                    }
+                    Intent.ACTION_POWER_DISCONNECTED -> {
+                        isCharging = false
+                        refreshBatteryState()
                     }
                 }
             }
+        }
+
+        private fun triggerChargePulse() {
+            chargePulseProgress = 1.0f
+            if (surgeProgress < 0.85f) surgeProgress = 0.85f
+            staticFrameDrawn = false
+            updateEffectiveFrameRate()
+        }
+
+        private fun isOledShieldActive(): Boolean = isOledShieldEnabled && batteryLow && !isCharging
+
+        private fun refreshBatteryState() {
+            val bm = batteryManager
+            if (bm != null) {
+                isCharging = bm.isCharging
+                val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                if (pct in 1..15) {
+                    batteryLow = true
+                } else if (pct > 15) {
+                    batteryLow = false
+                }
+            }
+            syncBatteryShieldState()
+        }
+
+        private fun syncBatteryShieldState() {
+            val active = isOledShieldActive()
+            liveOledShieldActive = active
+            if (active != lastOledShieldActive) {
+                lastOledShieldActive = active
+                buildOgTuneFilter()
+                staticFrameDrawn = false
+                if (drawing) syncVisualizerWithPlayback()
+            }
+            updateEffectiveFrameRate()
         }
 
         // --- ALBUM ART CROSSFADE ---
@@ -400,7 +462,7 @@ class DiffuseWallpaperService : WallpaperService() {
         // 3x3 FP16 matrix (zero Skia ColorMatrixColorFilter post-pass); ColorFilter kept for API < 33 fallback.
         private var ogTuneFilter: android.graphics.ColorMatrixColorFilter? = null
         private var ogColorMatrix3x3: FloatArray? = null
-        private var ogFieldSource: Bitmap? = null   // the album art this field was built from
+        private var ogFieldSource: Any? = null      // album Bitmap or pinned/idle key this field was built from
         private var ogFieldNew: Bitmap? = null       // current blurred field
         private var ogFieldOld: Bitmap? = null       // previous field (for crossfade)
         private var ogFieldBlend: Bitmap? = null      // per-frame crossfade composite
@@ -477,7 +539,7 @@ class DiffuseWallpaperService : WallpaperService() {
         // Field builds run on the shared LITTLE-core daemon worker so they never stall doFrame.
         private val ogFieldExecutor = sharedFieldExecutor
         private val ogFieldHandler = Handler(Looper.getMainLooper())
-        private var ogFieldBuilding: Bitmap? = null
+        private var ogFieldBuilding: Any? = null
         @Volatile private var ogFieldGeneration = 0L
         @Volatile private var engineDestroyed = false
         private fun easedFieldMix(): Float {
@@ -551,12 +613,17 @@ class DiffuseWallpaperService : WallpaperService() {
             surfaceHolder?.setFormat(PixelFormat.RGBX_8888)
 
             try {
+                PaletteHistoryStore.ensureLoaded(this@DiffuseWallpaperService)
                 prefs = getSharedPreferences("diffuse_prefs", Context.MODE_PRIVATE)
                 prefs.registerOnSharedPreferenceChangeListener(this)
                 refreshAudioPermissionCache()
+                refreshBatteryState()
                 updateSettings()
 
-                val filter = IntentFilter(MusicListenerService.ACTION_SURGE)
+                val filter = IntentFilter().apply {
+                    addAction(MusicListenerService.ACTION_SURGE)
+                    addAction(ACTION_CHARGE_PULSE)
+                }
                 val screenFilter = IntentFilter().apply {
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(Intent.ACTION_SCREEN_OFF)
@@ -564,6 +631,8 @@ class DiffuseWallpaperService : WallpaperService() {
                     addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                     addAction(Intent.ACTION_BATTERY_LOW)
                     addAction(Intent.ACTION_BATTERY_OKAY)
+                    addAction(Intent.ACTION_POWER_CONNECTED)
+                    addAction(Intent.ACTION_POWER_DISCONNECTED)
                 }
 
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -630,7 +699,7 @@ class DiffuseWallpaperService : WallpaperService() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     inkPointerId = event.getPointerId(0)
-                    val palette = MusicListenerService.currentColors
+                    val palette = PaletteHistoryStore.pinnedSnapshot?.colors ?: MusicListenerService.currentColors
                     val color = applyTuning(palette.firstOrNull() ?: Color.LTGRAY)
                     val ink = lerpColor(color, Color.WHITE, if (Color.luminance(color) < 0.24f) 0.45f else 0.18f)
                     inkTrails.begin(event.x, event.y, min(screenW, screenH), ink)
@@ -993,6 +1062,8 @@ class DiffuseWallpaperService : WallpaperService() {
 
             // --- System ---
             isPowerSaver = prefs.getBooleanCompat("power_saver", false)
+            isChargingPulseEnabled = prefs.getBooleanCompat("charging_pulse", true)
+            isOledShieldEnabled = prefs.getBooleanCompat("oled_low_battery_shield", true)
             isDebug = prefs.getBooleanCompat("debug_mode", false)
             val inkEnabled = prefs.getBooleanCompat("ink_trails", true)
             if (isInkTrailsEnabled != inkEnabled) {
@@ -1056,7 +1127,7 @@ class DiffuseWallpaperService : WallpaperService() {
             ogUniformsDirty = true
             staticFrameDrawn = false
             refreshAudioPermissionCache()
-            updateEffectiveFrameRate()
+            syncBatteryShieldState()
             if (drawing) {
                 syncVisualizerWithPlayback()
             }
@@ -1065,6 +1136,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private fun computeEffectiveFps(): Float {
             var capped = TARGET_FPS
             if (isPowerSaver || systemPowerSave || batteryLow || keyguardLocked) capped = min(capped, 30f)
+            if (isOledShieldActive() && chargePulseProgress <= 0.005f) capped = min(capped, 20f)
             if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
                 capped = min(capped, 20f)
             } else if (thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) {
@@ -1075,6 +1147,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 artFadeProgress < 1f ||
                 hasInkTrails ||
                 surgeProgress > 0.01f ||
+                chargePulseProgress > 0.005f ||
                 ogBorderEased > 0.008f
             if (transientBurst) return capped
             if (!MusicListenerService.currentIsPlaying) {
@@ -1200,11 +1273,21 @@ class DiffuseWallpaperService : WallpaperService() {
             } else {
                 surgeProgress = 0f
             }
+            if (chargePulseProgress > 0.005f) {
+                chargePulseProgress = (chargePulseProgress - dtSec / 1.35f).coerceAtLeast(0f)
+            } else {
+                chargePulseProgress = 0f
+            }
 
             updateEffectiveFrameRate()
 
-            val needsArtUpdate = MusicListenerService.currentAlbumArt !== ogFieldSource ||
-                (MusicListenerService.currentColors !== targetColors && MusicListenerService.currentColors != targetColors)
+            val pinnedVersion = PaletteHistoryStore.stateVersion
+            val pinnedChanged = pinnedVersion != lastPinnedStateVersion
+            val pinned = PaletteHistoryStore.pinnedSnapshot
+            val effectiveColors = pinned?.colors ?: MusicListenerService.currentColors
+            val needsArtUpdate = pinnedChanged ||
+                (pinned == null && MusicListenerService.currentAlbumArt !== ogFieldSource) ||
+                (effectiveColors !== targetColors && effectiveColors != targetColors)
             val isVisuallyStatic = !needsArtUpdate &&
                 !MusicListenerService.currentIsPlaying &&
                 ogSpeedEased < 0.0005f &&
@@ -1213,6 +1296,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 artFadeProgress >= 1f &&
                 !hasInkTrails &&
                 surgeProgress == 0f &&
+                chargePulseProgress == 0f &&
                 ogBorderEased < 0.002f &&
                 !isDebug
 
@@ -1242,14 +1326,17 @@ class DiffuseWallpaperService : WallpaperService() {
                 screenOn = powerManager.isInteractive
                 keyguardLocked = keyguardManager?.isKeyguardLocked == true
                 refreshAudioPermissionCache()
+                refreshBatteryState()
             }
             updateDrawingState()
         }
 
         private fun usesAudioResponse() =
-            (userBeatPulse > 0f && ogUserStrength > 0f) ||
-                userVignette > 0f ||
-                (isAdaptiveTempoEnabled && adaptiveTempoStrength > 0f)
+            !isOledShieldActive() && (
+                (userBeatPulse > 0f && ogUserStrength > 0f) ||
+                    userVignette > 0f ||
+                    (isAdaptiveTempoEnabled && adaptiveTempoStrength > 0f)
+                )
 
         private fun trySetupVisualizer() {
             if (visualizer != null || !usesAudioResponse() || !hasAudioPermission) return
@@ -1699,34 +1786,59 @@ class DiffuseWallpaperService : WallpaperService() {
          *  - The original app faded the field over a fixed wall-clock duration, independent of any
          *    colour easing.
          */
-        private fun ensureOgFields(art: Bitmap?) {
-            if (art == null || art.isRecycled) return
-            if (ogFieldSource === art && ogFieldNew != null && !ogFieldNew!!.isRecycled) return
-            if (ogFieldBuilding === art) return   // build already in flight for this art
+        private fun ensureOgFields() {
+            lastPinnedStateVersion = PaletteHistoryStore.stateVersion
+            val pinned = PaletteHistoryStore.pinnedSnapshot
+            val targetKey: Any
+            val artToBlur: Bitmap?
+            val fallbackColors: List<Int>
 
-            // Build OFF the render thread. buildOgField runs a 10-step scale chain with four Kawase
-            // composites per level at ogFieldPx; doing that inline stalled doFrame for hundreds of
-            // milliseconds on every track change, which is what produced the stale-render flash
-            // before the new field appeared. While the build runs we keep drawing the current field.
-            ogFieldBuilding = art
+            if (pinned != null) {
+                val pinnedArt = PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
+                artToBlur = pinnedArt
+                targetKey = pinnedArt ?: "pinned:${pinned.id}"
+                fallbackColors = pinned.colors
+            } else {
+                val liveArt = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
+                if (liveArt != null) {
+                    artToBlur = liveArt
+                    targetKey = liveArt
+                    fallbackColors = MusicListenerService.currentColors
+                } else {
+                    // Only trigger a smooth unpin-back-to-idle transition if we were previously pinned.
+                    if (ogFieldSource is String && (ogFieldSource as String).startsWith("pinned:")) {
+                        artToBlur = null
+                        targetKey = "idle:${MusicListenerService.currentColors.hashCode()}"
+                        fallbackColors = MusicListenerService.currentColors
+                    } else {
+                        return
+                    }
+                }
+            }
+
+            if (ogFieldSource == targetKey && ogFieldNew != null && !ogFieldNew!!.isRecycled) return
+            if (ogFieldBuilding == targetKey) return
+
+            ogFieldBuilding = targetKey
             val generation = ++ogFieldGeneration
             ogFieldExecutor.execute {
                 if (engineDestroyed || generation != ogFieldGeneration) return@execute
-                val next = buildOgField(art)
+                val next = if (artToBlur != null && !artToBlur.isRecycled) {
+                    buildOgField(artToBlur)
+                } else {
+                    DiffuseFieldBuilder.buildIdleField(fallbackColors, ogFieldPx)
+                }
                 ogFieldHandler.post {
-                    if (engineDestroyed || generation != ogFieldGeneration || MusicListenerService.currentAlbumArt !== art) {
+                    if (engineDestroyed || generation != ogFieldGeneration) {
                         next?.recycle()
                         if (generation == ogFieldGeneration) ogFieldBuilding = null
                         return@post
                     }
                     ogFieldBuilding = null
                     if (next == null) return@post
-                    if (art.isRecycled) { next.recycle(); return@post }
+                    if (artToBlur != null && artToBlur.isRecycled) { next.recycle(); return@post }
                     val previous = ogFieldNew
                     val older = ogFieldOld
-                    // Preserve the currently visible mix when another track interrupts a fade.
-                    // Both fields use the same warp coordinates, so mixing the unwarped textures
-                    // produces the same starting image without reading back the GPU surface.
                     val start = if (previous != null && older != null && ogFadeProgress < 1f) {
                         val snapshot = Bitmap.createBitmap(ogFieldPx, ogFieldPx, Bitmap.Config.RGBA_F16)
                         val c = Canvas(snapshot)
@@ -1739,7 +1851,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     if (previous !== start) previous?.recycle()
                     ogFieldOld = start
                     ogFieldNew = next
-                    ogFieldSource = art
+                    ogFieldSource = targetKey
                     ogFadeProgress = if (start == null) 1f else 0f
                     staticFrameDrawn = false
                     tempoTracker.onTrackChanged()
@@ -1748,14 +1860,8 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
-        /**
-         * Faithful OG Diffuse renderer: a heavily blurred album-art field, domain-warped by animated
-         * fbm noise (direct AGSL port of the original `noise.frag`), with beat-reactive zoom and a
-         * crossfade between tracks. On API < 33 (no RuntimeShader) it falls back to the same field
-         * with an animated drift matrix, which still reads far closer to the original than blobs.
-         */
         private fun drawOgDiffuseReal(canvas: Canvas, w: Float, h: Float) {
-            ensureOgFields(MusicListenerService.currentAlbumArt)
+            ensureOgFields()
             val albumField = ogFieldNew?.takeUnless { it.isRecycled }
             val isIdleField = albumField == null
             val newField = albumField ?: ensureIdleField()
@@ -1962,8 +2068,9 @@ class DiffuseWallpaperService : WallpaperService() {
          * nothing.
          */
         private fun buildOgTuneFilter() {
-            ogColorMatrix3x3 = DiffuseFieldBuilder.buildColorMatrix3x3(userSat, userBright, userHue)
-            ogTuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, userBright, userHue)
+            val effectiveBright = if (isOledShieldActive()) (userBright * 0.56f).coerceAtLeast(0.22f) else userBright
+            ogColorMatrix3x3 = DiffuseFieldBuilder.buildColorMatrix3x3(userSat, effectiveBright, userHue)
+            ogTuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, effectiveBright, userHue)
             ogUniformsDirty = true
         }
 
@@ -2444,8 +2551,45 @@ class DiffuseWallpaperService : WallpaperService() {
             canvas.drawPoints(grainPoints, grainPaint)
         }
 
+        private fun drawChargePulse(canvas: Canvas, w: Float, h: Float) {
+            if (chargePulseProgress <= 0.005f || w <= 0f || h <= 0f) return
+            val t = (1f - chargePulseProgress).coerceIn(0f, 1f)
+            val inv = 1f - t
+            val eased = 1f - inv * inv * inv
+            val fade = (inv * inv * (if (t < 0.14f) t / 0.14f else 1f)).coerceIn(0f, 1f)
+            if (fade <= 0.005f) return
+
+            val diag = hypot(w.toDouble(), h.toDouble()).toFloat()
+            val radius = (diag * (0.12f + eased * 1.18f)).coerceAtLeast(16f)
+            val cx = w * 0.5f
+            val cy = h * 0.96f
+            val accent = DiffuseFieldBuilder.accentHighlightColor(targetColors)
+            val ringPeak = withAlpha(Color.WHITE, (fade * 155f).toInt())
+            val ringTint = withAlpha(accent, (fade * 125f).toInt())
+            val innerGlow = withAlpha(accent, (fade * 52f).toInt())
+
+            chargePulsePaint.shader = RadialGradient(
+                cx,
+                cy,
+                radius,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    innerGlow,
+                    ringTint,
+                    ringPeak,
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.56f, 0.78f, 0.90f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, w, h, chargePulsePaint)
+            chargePulsePaint.shader = null
+        }
+
         private fun drawVignetteLayer(canvas: Canvas) {
-            if (userVignette <= 0) return
+            val shieldFloor = if (isOledShieldActive()) 148f else 0f
+            val effectiveBaseVignette = maxOf(userVignette, shieldFloor)
+            if (effectiveBaseVignette <= 0f) return
             val w = canvas.width
             val h = canvas.height
             if (w <= 0 || h <= 0) return
@@ -2467,7 +2611,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
             }
             val beatDarkness = bassEnergy * 100f
-            val finalVigAlpha = (userVignette + beatDarkness).coerceIn(0f, 255f).toInt()
+            val finalVigAlpha = (effectiveBaseVignette + beatDarkness).coerceIn(0f, 255f).toInt()
             vignettePaint.shader = shader
             vignettePaint.alpha = finalVigAlpha
             canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), vignettePaint)
@@ -2613,7 +2757,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
 
                 // --- COLOR TRANSITION ---
-                val newColorsFromListener = MusicListenerService.currentColors
+                val newColorsFromListener = PaletteHistoryStore.pinnedSnapshot?.colors
+                    ?: MusicListenerService.currentColors
                 if (newColorsFromListener !== targetColors && newColorsFromListener != targetColors) {
                     oldColors = drawingColors.toList() // Snapshot exactly what we see
                     targetColors = newColorsFromListener
@@ -2633,6 +2778,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 // album-art field domain-warped by animated fbm noise). Everything below is an
                 // optional overlay on top of that field, in draw order.
                 drawOgDiffuseReal(canvas, w, h)
+                if (chargePulseProgress > 0.005f) drawChargePulse(canvas, w, h)
                 if (hasInkTrails) hasInkTrails = inkTrails.draw(canvas, min(w, h))
 
                 run {

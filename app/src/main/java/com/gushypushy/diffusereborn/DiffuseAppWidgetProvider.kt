@@ -41,31 +41,42 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
         }
 
         private fun updateWidgets(context: Context, manager: AppWidgetManager, widgetIds: IntArray) {
+            PaletteHistoryStore.ensureLoaded(context)
             val prefs = context.getSharedPreferences("diffuse_prefs", Context.MODE_PRIVATE)
             val activeStyle = RenderStyle.fromPreference(
                 prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
             )
+            val pinned = PaletteHistoryStore.pinnedSnapshot
             val rawTitle = MusicListenerService.currentTitle.trim()
             val waiting = rawTitle.isBlank() || rawTitle == "Diffuse Reborn" || rawTitle == "Waiting for music..."
-            val title = if (waiting) "Nothing playing" else rawTitle
+            val title = when {
+                !waiting -> rawTitle
+                pinned != null -> pinned.title
+                else -> "Nothing playing"
+            }
             val rawArtist = MusicListenerService.currentArtist.trim()
             val artist = when {
-                waiting -> "Play music to mirror colors"
-                rawArtist.isBlank() || rawArtist == "Waiting for music..." -> "Now playing"
-                MusicListenerService.currentIsPlaying -> rawArtist
-                else -> "$rawArtist · Paused"
+                !waiting && rawArtist.isNotBlank() && rawArtist != "Waiting for music..." ->
+                    if (MusicListenerService.currentIsPlaying) rawArtist else "$rawArtist · Paused"
+                !waiting -> "Now playing"
+                pinned != null -> if (pinned.artist.isNotBlank()) "Pinned · ${pinned.artist}" else "Pinned vibe"
+                else -> "Play music to mirror colors"
             }
 
             val bpm = AdaptiveTempoTracker.liveBpm
-            val badgeText = if (!waiting && MusicListenerService.currentIsPlaying && bpm > 0) {
-                "$bpm BPM · ${activeStyle.pillLabel}"
-            } else {
-                activeStyle.pillLabel
+            val badgeText = when {
+                pinned != null -> "PINNED · ${activeStyle.pillLabel}"
+                !waiting && MusicListenerService.currentIsPlaying && bpm > 0 -> "$bpm BPM · ${activeStyle.pillLabel}"
+                else -> activeStyle.pillLabel
             }
 
-            val roundedArt = MusicListenerService.currentAlbumArt
-                ?.takeUnless { it.isRecycled }
-                ?.let { buildRoundedWidgetBitmap(it) }
+            val artSource = if (pinned != null) {
+                PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
+                    ?: MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
+            } else {
+                MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
+            }
+            val roundedArt = artSource?.let { buildRoundedWidgetBitmap(it) }
 
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

@@ -50,19 +50,20 @@ class MusicListenerService : NotificationListenerService() {
 
         @Volatile private var isHomeVisible = false
         @Volatile private var isAppVisible = false
+        @Volatile private var isDreamVisible = false
         private var instance: MusicListenerService? = null
 
         private var blockedPackages: Set<String> = emptySet()
         private var allowedPackages: Set<String> = emptySet()
 
-        private fun isAnyConsumerVisible(): Boolean = isHomeVisible || isAppVisible
+        private fun isAnyConsumerVisible(): Boolean = isHomeVisible || isAppVisible || isDreamVisible
 
         fun setHomeState(visible: Boolean) {
             isHomeVisible = visible
             if (visible) {
                 instance?.reloadPreferences()
                 instance?.startPolling()
-            } else if (!isAppVisible) {
+            } else if (!isAnyConsumerVisible()) {
                 instance?.stopPolling()
             }
         }
@@ -72,7 +73,17 @@ class MusicListenerService : NotificationListenerService() {
             if (visible) {
                 instance?.reloadPreferences()
                 instance?.startPolling()
-            } else if (!isHomeVisible) {
+            } else if (!isAnyConsumerVisible()) {
+                instance?.stopPolling()
+            }
+        }
+
+        fun setDreamVisible(visible: Boolean) {
+            isDreamVisible = visible
+            if (visible) {
+                instance?.reloadPreferences()
+                instance?.startPolling()
+            } else if (!isAnyConsumerVisible()) {
                 instance?.stopPolling()
             }
         }
@@ -497,6 +508,13 @@ class MusicListenerService : NotificationListenerService() {
                     lastProcessedTrack = track
                     currentColors = colors
                     currentAlbumArt = published
+                    PaletteHistoryStore.recordTrack(
+                        context = this@MusicListenerService,
+                        title = currentTitle,
+                        artist = currentArtist,
+                        colors = colors,
+                        artwork = published
+                    )
                     notifyMetadataChangedIfNeeded()
                     android.util.Log.d("DiffuseTransition", "artwork ready generation=$generation track=$currentTitle")
                 }

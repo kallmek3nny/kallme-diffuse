@@ -76,35 +76,145 @@
                     android:textSize="10sp" />
             </LinearLayout>
 
-            <!-- Compact floating GPU Liquid Glass Now Playing capsule -->
+            <!-- Compact floating GPU Liquid Glass Now Playing capsule + Recent Vibes Pin Strip -->
             <com.gushypushy.diffusereborn.LiquidGlassLayout
                 android:id="@+id/nowPlayingIsland"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
+                android:orientation="vertical"
                 android:paddingStart="14dp"
                 android:paddingTop="13dp"
                 android:paddingEnd="12dp"
                 android:paddingBottom="13dp">
 
-                <ImageView
-                    android:id="@+id/imgAlbumArt"
-                    android:layout_width="50dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/rounded_art"
-                    android:clipToOutline="true"
-                    android:contentDescription="Current album artwork"
-                    android:scaleType="centerCrop"
-                    android:src="@drawable/ic_music_placeholder" />
-
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="14dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/imgAlbumArt"
+                        android:layout_width="50dp"
+                        android:layout_height="50dp"
+                        android:background="@drawable/rounded_art"
+                        android:clipToOutline="true"
+                        android:contentDescription="Current album artwork"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/ic_music_placeholder" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <View
+                                android:id="@+id/liveDot"
+                                android:layout_width="6dp"
+                                android:layout_height="6dp"
+                                android:background="@drawable/live_dot" />
+
+                            <TextView
+                                android:id="@+id/textTrackTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="7dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:fontFamily="sans-serif-medium"
+                                android:maxLines="1"
+                                android:text="Nothing playing"
+                                android:textColor="#FFFFFFFF"
+                                android:textSize="14.5sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/textTrackArtist"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="Play music to mirror its palette"
+                            android:textColor="#A0FFFFFF"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:id="@+id/paletteSwatches"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="7dp"
+                            android:contentDescription="Colors sampled from the current album artwork"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal" />
+                    </LinearLayout>
+
+                    <!-- Minimalist inline media controls (shown only when a track is loaded) -->
+                    <LinearLayout
+                        android:id="@+id/mediaControlsRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <ImageButton
+                            android:id="@+id/btnMediaPrev"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/liquid_icon_circle"
+                            android:contentDescription="Previous track"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_prev" />
+
+                        <ImageButton
+                            android:id="@+id/btnMediaPlayPause"
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="5dp"
+                            android:background="@drawable/liquid_icon_circle"
+                            android:contentDescription="Play or pause"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_pause" />
+
+                        <ImageButton
+                            android:id="@+id/btnMediaNext"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:layout_marginStart="5dp"
+                            android:background="@drawable/liquid_icon_circle"
+                            android:contentDescription="Next track"
+                            android:padding="7dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_next" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Recent Palette History & Pin This Vibe strip (auto-appears once tracks play) -->
+                <LinearLayout
+                    android:id="@+id/recentPalettesSection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <View
+                        style="@style/GlassDivider"
+                        android:layout_marginTop="0dp"
+                        android:layout_marginBottom="8dp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -112,88 +222,54 @@
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <View
-                            android:id="@+id/liveDot"
-                            android:layout_width="6dp"
-                            android:layout_height="6dp"
-                            android:background="@drawable/live_dot" />
-
                         <TextView
-                            android:id="@+id/textTrackTitle"
+                            android:id="@+id/textRecentVibesHeader"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="7dp"
                             android:layout_weight="1"
                             android:ellipsize="end"
                             android:fontFamily="sans-serif-medium"
+                            android:letterSpacing="0.12"
                             android:maxLines="1"
-                            android:text="Nothing playing"
-                            android:textColor="#FFFFFFFF"
-                            android:textSize="14.5sp" />
+                            android:text="RECENT VIBES  ·  TAP TO PIN"
+                            android:textColor="#88FFFFFF"
+                            android:textSize="9.5sp" />
+
+                        <TextView
+                            android:id="@+id/btnUnpinVibe"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/renderer_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:fontFamily="sans-serif-medium"
+                            android:letterSpacing="0.06"
+                            android:paddingStart="10dp"
+                            android:paddingTop="3dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="3dp"
+                            android:text="UNPIN"
+                            android:textColor="#F5FFFFFF"
+                            android:textSize="9sp"
+                            android:visibility="gone" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/textTrackArtist"
+                    <HorizontalScrollView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Play music to mirror its palette"
-                        android:textColor="#A0FFFFFF"
-                        android:textSize="12sp" />
+                        android:layout_marginTop="8dp"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:scrollbars="none">
 
-                    <LinearLayout
-                        android:id="@+id/paletteSwatches"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="7dp"
-                        android:contentDescription="Colors sampled from the current album artwork"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal" />
-                </LinearLayout>
-
-                <!-- Minimalist inline media controls (shown only when a track is loaded) -->
-                <LinearLayout
-                    android:id="@+id/mediaControlsRow"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:visibility="gone">
-
-                    <ImageButton
-                        android:id="@+id/btnMediaPrev"
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
-                        android:background="@drawable/liquid_icon_circle"
-                        android:contentDescription="Previous track"
-                        android:padding="7dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_prev" />
-
-                    <ImageButton
-                        android:id="@+id/btnMediaPlayPause"
-                        android:layout_width="34dp"
-                        android:layout_height="34dp"
-                        android:layout_marginStart="5dp"
-                        android:background="@drawable/liquid_icon_circle"
-                        android:contentDescription="Play or pause"
-                        android:padding="7dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_pause" />
-
-                    <ImageButton
-                        android:id="@+id/btnMediaNext"
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
-                        android:layout_marginStart="5dp"
-                        android:background="@drawable/liquid_icon_circle"
-                        android:contentDescription="Next track"
-                        android:padding="7dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_next" />
+                        <LinearLayout
+                            android:id="@+id/recentPalettesRow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
                 </LinearLayout>
             </com.gushypushy.diffusereborn.LiquidGlassLayout>
 
@@ -655,6 +731,29 @@
 
                 <TextView
                     style="@style/SectionHeader"
+                    android:text="Desk stand &amp; screensaver" />
+
+                <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+                    <TextView
+                        style="@style/CardCaption"
+                        android:text="Ambient OLED clock, live shader backdrop, and Liquid Glass music controls while docked or charging." />
+
+                    <Button
+                        android:id="@+id/btnLaunchDeskMode"
+                        style="@style/CardButton"
+                        android:layout_marginTop="8dp"
+                        android:text="Launch Desk Stand" />
+
+                    <Button
+                        android:id="@+id/btnDreamSettings"
+                        style="@style/CardButton"
+                        android:layout_marginTop="8dp"
+                        android:text="Set as charging Screen Saver" />
+                </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+                <TextView
+                    style="@style/SectionHeader"
                     android:text="Center artwork" />
 
                 <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
@@ -786,6 +885,18 @@
 
                     <include
                         android:id="@+id/rowPowerSaver"
+                        layout="@layout/item_switch" />
+
+                    <View style="@style/GlassDivider" />
+
+                    <include
+                        android:id="@+id/rowChargingPulse"
+                        layout="@layout/item_switch" />
+
+                    <View style="@style/GlassDivider" />
+
+                    <include
+                        android:id="@+id/rowOledShield"
                         layout="@layout/item_switch" />
 
                     <View style="@style/GlassDivider" />

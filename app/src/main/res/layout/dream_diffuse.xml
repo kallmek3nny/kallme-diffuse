@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dreamRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#05070C">
+
+    <com.gushypushy.diffusereborn.DiffusePreviewView
+        android:id="@+id/dreamPreview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
+
+    <!-- Calm dark OLED veil for crisp night-stand contrast -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#4404060C"
+        android:importantForAccessibility="no" />
+
+    <!-- Full-screen swipe-to-switch & tap-to-pulse surface -->
+    <View
+        android:id="@+id/dreamTouchSurface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:contentDescription="Swipe to switch styles or tap to pulse"
+        android:focusable="true" />
+
+    <!-- Drifting OLED burn-in-safe overlay container -->
+    <FrameLayout
+        android:id="@+id/dreamContentHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingStart="24dp"
+        android:paddingTop="32dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="28dp">
+
+        <!-- Top status bar: charging battery pill + quiet exit button -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/dreamBatteryPill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/renderer_pill"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.06"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp"
+                android:text="DESK STAND"
+                android:textColor="#E8FFFFFF"
+                android:textSize="10.5sp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnDreamClose"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/liquid_icon_circle"
+                android:contentDescription="Exit Desk Mode"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+
+        <!-- Minimalist OLED ambient clock cluster -->
+        <LinearLayout
+            android:id="@+id/dreamClockCluster"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginBottom="46dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <TextClock
+                android:id="@+id/dreamClock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-thin"
+                android:format12Hour="h:mm"
+                android:format24Hour="HH:mm"
+                android:letterSpacing="-0.04"
+                android:shadowColor="#66000000"
+                android:shadowDy="3"
+                android:shadowRadius="14"
+                android:textColor="#FAFFFFFF"
+                android:textSize="78sp" />
+
+            <TextClock
+                android:id="@+id/dreamDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-medium"
+                android:format12Hour="EEEE, MMM d"
+                android:format24Hour="EEEE, MMM d"
+                android:letterSpacing="0.14"
+                android:textAllCaps="true"
+                android:textColor="#C2FFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/dreamStyleBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/renderer_pill"
+                android:clickable="true"
+                android:contentDescription="Active renderer style, tap to switch"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.10"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="6dp"
+                android:text="OG DIFFUSE"
+                android:textColor="#F0FFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- Bottom floating GPU Liquid Glass Now Playing dock -->
+        <com.gushypushy.diffusereborn.LiquidGlassLayout
+            android:id="@+id/dreamNowPlaying"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="13dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="13dp">
+
+            <ImageView
+                android:id="@+id/dreamAlbumArt"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:background="@drawable/rounded_art"
+                android:clipToOutline="true"
+                android:contentDescription="Current album artwork"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_music_placeholder" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/dreamTrackTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="Nothing playing"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/dreamTrackArtist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Play music to mirror its colors"
+                    android:textColor="#A8FFFFFF"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:id="@+id/dreamSwatches"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btnDreamPrev"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Previous track"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_prev" />
+
+                <ImageButton
+                    android:id="@+id/btnDreamPlayPause"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Play or pause"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_play" />
+
+                <ImageButton
+                    android:id="@+id/btnDreamNext"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Next track"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_next" />
+
+                <ImageButton
+                    android:id="@+id/btnDreamCycleStyle"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Next renderer style"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_style_cycle" />
+            </LinearLayout>
+        </com.gushypushy.diffusereborn.LiquidGlassLayout>
+    </FrameLayout>
+</FrameLayout>
