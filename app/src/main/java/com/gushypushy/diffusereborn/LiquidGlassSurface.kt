@@ -48,6 +48,8 @@ internal class LiquidGlassPainter(
     private var accentColor: Int = Color.rgb(175, 212, 255)
     private var lastW = 0f
     private var lastH = 0f
+    private var lastBoundAccent = 0
+    private var staticUniformsBound = false
 
     fun setAccentColor(color: Int) {
         if (accentColor == color) return
@@ -103,24 +105,36 @@ internal class LiquidGlassPainter(
             try {
                 val rs = shader ?: android.graphics.RuntimeShader(LIQUID_GLASS_SURFACE_AGSL).also {
                     shader = it
+                    staticUniformsBound = false
+                    lastW = 0f
+                    lastH = 0f
+                    lastBoundAccent = 0
                 }
                 if (w != lastW || h != lastH) {
                     rs.setFloatUniform("resolution", w, h)
+                    rs.setFloatUniform("radius", radiusPx)
                     lastW = w
                     lastH = h
                 }
-                rs.setFloatUniform("radius", radiusPx)
-                rs.setFloatUniform("touchPos", touchX, touchY)
+                if (!staticUniformsBound) {
+                    rs.setFloatUniform("glassDarkness", glassDarkness)
+                    rs.setFloatUniform("rimStrength", rimStrength)
+                    staticUniformsBound = true
+                }
+                if (accentColor != lastBoundAccent) {
+                    rs.setFloatUniform(
+                        "accentColor",
+                        Color.red(accentColor) / 255f,
+                        Color.green(accentColor) / 255f,
+                        Color.blue(accentColor) / 255f,
+                        1f
+                    )
+                    lastBoundAccent = accentColor
+                }
                 rs.setFloatUniform("touchAlpha", touchAlpha)
-                rs.setFloatUniform(
-                    "accentColor",
-                    Color.red(accentColor) / 255f,
-                    Color.green(accentColor) / 255f,
-                    Color.blue(accentColor) / 255f,
-                    1f
-                )
-                rs.setFloatUniform("glassDarkness", glassDarkness)
-                rs.setFloatUniform("rimStrength", rimStrength)
+                if (touchAlpha > 0.001f) {
+                    rs.setFloatUniform("touchPos", touchX, touchY)
+                }
 
                 paint.shader = rs
                 canvas.drawRect(0f, 0f, w, h, paint)
@@ -212,32 +226,37 @@ internal class LiquidGlassPainter(
                 half3 tint = half3(0.06, 0.08, 0.13);
                 half baseAlpha = half(glassDarkness + 0.06 * (1.0 - uv.y));
 
-                // Smooth curved upper meniscus light catch
-                float meniscus = exp(-uv.y * 5.2) * (0.20 + 0.08 * (1.0 - abs(uv.x - 0.5) * 2.0));
+                // Smooth curved upper meniscus light catch (fast rational curve, 0 SFU exp calls)
+                float mY = 1.0 / (1.0 + uv.y * 6.5);
+                float meniscus = (mY * mY) * (0.22 + 0.08 * (1.0 - abs(uv.x - 0.5) * 2.0));
 
-                // Curved optical edge bevel + crisp specular rim
+                // Curved optical edge bevel + crisp specular rim with subtle prismatic split
                 float edgeDist = max(-d, 0.0);
-                float bevel = exp(-edgeDist * 0.40);
-                float fineRim = 1.0 - smoothstep(0.0, 2.3, edgeDist);
+                float bevel = 1.0 / (1.0 + edgeDist * 0.52);
+                float fineRim = 1.0 - smoothstep(0.0, 2.2, edgeDist);
 
                 float2 nDir = p / max(length(p), 1.0);
                 float topLeftLight = clamp(dot(-nDir, float2(0.55, 0.83)) * 0.5 + 0.5, 0.0, 1.0);
                 float bottomBounce = clamp(dot(nDir, float2(0.45, 0.89)) * 0.5 + 0.5, 0.0, 1.0);
 
                 half3 accent = half3(accentColor.rgb);
-                half3 coolRim = mix(half3(0.88, 0.95, 1.0), accent, half(0.30));
-                half3 warmBounce = mix(half3(1.0, 0.96, 0.93), accent, half(0.45));
+                half3 coolRim = mix(half3(0.86, 0.95, 1.0), accent, half(0.32));
+                half3 warmBounce = mix(half3(1.0, 0.95, 0.91), accent, half(0.48));
 
-                float rimFactor = fineRim * (0.34 + 0.66 * topLeftLight) * rimStrength;
-                float bevelFactor = bevel * (0.15 * topLeftLight + 0.10 * bottomBounce) * rimStrength;
+                float rimFactor = fineRim * (0.36 + 0.64 * topLeftLight) * rimStrength;
+                float bevelFactor = (bevel * bevel) * (0.16 * topLeftLight + 0.11 * bottomBounce) * rimStrength;
 
-                // Touch-reactive radial liquid specular highlight
-                float touchDist = length(fragCoord - touchPos) / max(min(resolution.x, resolution.y), 1.0);
-                float touchGlow = exp(-touchDist * touchDist * 3.8) * touchAlpha * 0.28;
+                // Touch-reactive radial liquid specular highlight (skipped completely when idle)
+                float touchGlow = 0.0;
+                if (touchAlpha > 0.001) {
+                    float2 td = (fragCoord - touchPos) / max(min(resolution.x, resolution.y), 1.0);
+                    float invT = 1.0 / (1.0 + dot(td, td) * 4.5);
+                    touchGlow = (invT * invT) * touchAlpha * 0.30;
+                }
 
                 half3 lightColor = half3(1.0, 1.0, 1.0) * half(meniscus + touchGlow) +
-                                   coolRim * half(rimFactor * 0.72 + bevelFactor * 0.58) +
-                                   warmBounce * half(fineRim * bottomBounce * 0.30 * rimStrength);
+                                   coolRim * half(rimFactor * 0.76 + bevelFactor * 0.60) +
+                                   warmBounce * half(fineRim * bottomBounce * 0.34 * rimStrength);
 
                 half outAlpha = clamp(
                     baseAlpha + half(meniscus * 0.45 + rimFactor * 0.58 + bevelFactor * 0.25 + touchGlow * 0.5),

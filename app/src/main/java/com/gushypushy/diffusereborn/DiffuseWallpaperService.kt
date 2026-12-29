@@ -78,6 +78,9 @@ class DiffuseWallpaperService : WallpaperService() {
         @Volatile var liveOledShieldActive: Boolean = false
             private set
 
+        @Volatile var liveRenderScalePercent: Int = 100
+            private set
+
         // Shared LITTLE-core background worker across all engine instances (preview + home screen)
         // so album-art Kawase blur builds never wake big CPU cores or spawn extra idle threads.
         private val sharedFieldExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
@@ -338,6 +341,10 @@ class DiffuseWallpaperService : WallpaperService() {
         private var vignetteShaderH = 0
         private var screenW = 0
         private var screenH = 0
+        private var nativeW = 0
+        private var nativeH = 0
+        private var appliedFixedW = 0
+        private var appliedFixedH = 0
 
         // COLORS & TRANSITION
         private var drawingColors: MutableList<Int> = MusicListenerService.currentColors.toMutableList()
@@ -696,21 +703,28 @@ class DiffuseWallpaperService : WallpaperService() {
             if (isDoubleTapEnabled) gestureDetector.onTouchEvent(event)
             if (!isInkTrailsEnabled) return
 
+            val sx = if (nativeW > 0 && screenW > 0) screenW.toFloat() / nativeW.toFloat() else 1f
+            val sy = if (nativeH > 0 && screenH > 0) screenH.toFloat() / nativeH.toFloat() else 1f
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     inkPointerId = event.getPointerId(0)
                     val palette = PaletteHistoryStore.pinnedSnapshot?.colors ?: MusicListenerService.currentColors
                     val color = applyTuning(palette.firstOrNull() ?: Color.LTGRAY)
                     val ink = lerpColor(color, Color.WHITE, if (Color.luminance(color) < 0.24f) 0.45f else 0.18f)
-                    inkTrails.begin(event.x, event.y, min(screenW, screenH), ink)
+                    inkTrails.begin(event.x * sx, event.y * sy, min(screenW, screenH), ink)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val pointer = event.findPointerIndex(inkPointerId)
                     if (pointer < 0) return
                     for (index in 0 until event.historySize) {
-                        inkTrails.move(event.getHistoricalX(pointer, index), event.getHistoricalY(pointer, index), event.getHistoricalEventTime(index))
+                        inkTrails.move(
+                            event.getHistoricalX(pointer, index) * sx,
+                            event.getHistoricalY(pointer, index) * sy,
+                            event.getHistoricalEventTime(index)
+                        )
                     }
-                    inkTrails.move(event.getX(pointer), event.getY(pointer), event.eventTime)
+                    inkTrails.move(event.getX(pointer) * sx, event.getY(pointer) * sy, event.eventTime)
                     hasInkTrails = true
                     staticFrameDrawn = false
                 }
@@ -736,6 +750,8 @@ class DiffuseWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: android.view.SurfaceHolder?) {
             surfaceReady = false
             appliedFrameRate = 0f
+            appliedFixedW = 0
+            appliedFixedH = 0
             updateDrawingState()
             super.onSurfaceDestroyed(holder)
         }
@@ -929,6 +945,12 @@ class DiffuseWallpaperService : WallpaperService() {
 
         override fun onSurfaceChanged(holder: android.view.SurfaceHolder?, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            if (width > 0 && height > 0 && (width != appliedFixedW || height != appliedFixedH)) {
+                nativeW = width
+                nativeH = height
+                appliedFixedW = 0
+                appliedFixedH = 0
+            }
             if (width != screenW || height != screenH) {
                 screenW = width
                 screenH = height
@@ -941,7 +963,36 @@ class DiffuseWallpaperService : WallpaperService() {
                 staticFrameDrawn = false
                 clearInkTrails()
             }
+            updateSurfaceResolutionScale()
             applySurfaceFrameRate()
+        }
+
+        /**
+         * Scales the wallpaper backing Surface via HWC (zero-cost Display Processor upscaling)
+         * when no text/artwork overlays require native 1:1 pixels:
+         * - 0.60x (~64% fewer GPU shader pixels & gralloc bandwidth) on smooth washes
+         * - 0.78x (~39% fewer GPU shader pixels & gralloc bandwidth) on crisp geometric styles
+         * - 1.00x native resolution whenever Center Artwork or Now Playing overlay is enabled.
+         */
+        private fun updateSurfaceResolutionScale() {
+            if (!surfaceReady || nativeW <= 0 || nativeH <= 0) return
+            val desiredScale = if (isWidgetEnabled || isCenterArtEnabled) 1.0f else currentStyle.renderScale
+            liveRenderScalePercent = (desiredScale * 100f).toInt()
+            if (desiredScale >= 0.99f) {
+                if (appliedFixedW != 0 || appliedFixedH != 0) {
+                    appliedFixedW = 0
+                    appliedFixedH = 0
+                    runCatching { surfaceHolder.setSizeFromLayout() }
+                }
+                return
+            }
+            val tw = ((nativeW * desiredScale).toInt() and 1.inv()).coerceAtLeast(320)
+            val th = ((nativeH * desiredScale).toInt() and 1.inv()).coerceAtLeast(320)
+            if (tw != appliedFixedW || th != appliedFixedH) {
+                appliedFixedW = tw
+                appliedFixedH = th
+                runCatching { surfaceHolder.setFixedSize(tw, th) }
+            }
         }
 
         private fun buildVignetteBitmap(width: Int, height: Int): Bitmap? {
@@ -1127,6 +1178,7 @@ class DiffuseWallpaperService : WallpaperService() {
             ogUniformsDirty = true
             staticFrameDrawn = false
             refreshAudioPermissionCache()
+            updateSurfaceResolutionScale()
             syncBatteryShieldState()
             if (drawing) {
                 syncVisualizerWithPlayback()
@@ -1179,7 +1231,15 @@ class DiffuseWallpaperService : WallpaperService() {
             val surface = surfaceHolder.surface
             if (!surface.isValid) return
             runCatching {
-                surface.setFrameRate(effectiveFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(
+                        effectiveFps,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    )
+                } else {
+                    surface.setFrameRate(effectiveFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
                 appliedFrameRate = effectiveFps
             }
         }
@@ -1306,7 +1366,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 return
             }
 
-            if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 2_000_000L) {
+            if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 3_500_000L) {
                 ogLastDtSec = ogPendingDtSec
                 ogPendingDtSec = 0f
                 draw()
@@ -1314,8 +1374,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 staticFrameDrawn = isVisuallyStatic
             }
 
-            // Leave tight 4ms scheduling slack so capped frame rates (20-30fps) do not wake 1-2 vsyncs early.
-            val nextFrameInMs = ((lastDrawTimeNs + frameIntervalNs - System.nanoTime()) / 1_000_000L - 4L).coerceAtLeast(0L)
+            // Tight 2ms scheduling slack hits exact VSync cadence on 120Hz LTPO panels without double-wakes.
+            val nextFrameInMs = ((lastDrawTimeNs + frameIntervalNs - System.nanoTime()) / 1_000_000L - 2L).coerceAtLeast(0L)
             choreographer.postFrameCallbackDelayed(this, nextFrameInMs)
         }
 

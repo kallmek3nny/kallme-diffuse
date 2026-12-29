@@ -57,6 +57,17 @@
                     android:textSize="30sp"
                     android:textStyle="bold" />
 
+                <ImageButton
+                    android:id="@+id/btnHeaderDeskMode"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Launch Desk Stand mode"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_desk_stand" />
+
                 <TextView
                     android:id="@+id/textRendererPill"
                     android:layout_width="wrap_content"
@@ -940,38 +951,51 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- Floating weightless Liquid Glass bottom dock (Quick Peek + Primary Crystal CTA) -->
-    <LinearLayout
+    <!-- Floating weightless Liquid Glass capsule dock (Quick Peek + Primary Crystal CTA) -->
+    <FrameLayout
         android:id="@+id/bottomActionBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:background="@drawable/bottom_action_scrim"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
         android:paddingStart="20dp"
-        android:paddingTop="22dp"
+        android:paddingTop="18dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="14dp">
+        android:paddingBottom="12dp">
 
-        <ImageButton
-            android:id="@+id/btnBottomPeek"
-            android:layout_width="54dp"
-            android:layout_height="54dp"
-            android:layout_marginEnd="10dp"
-            android:background="@drawable/liquid_icon_circle"
-            android:contentDescription="Preview live wallpaper full screen"
-            android:padding="16dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_expand" />
+        <com.gushypushy.diffusereborn.LiquidGlassCapsule
+            android:id="@+id/bottomDockCapsule"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="6dp">
 
-        <Button
-            android:id="@+id/btnSetWallpaper"
-            style="@style/CardButtonPrimary"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:text="Set as live wallpaper" />
-    </LinearLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btnBottomPeek"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Preview live wallpaper full screen"
+                    android:padding="14dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_expand" />
+
+                <Button
+                    android:id="@+id/btnSetWallpaper"
+                    style="@style/CardButtonPrimary"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="Set as live wallpaper" />
+            </LinearLayout>
+        </com.gushypushy.diffusereborn.LiquidGlassCapsule>
+    </FrameLayout>
 
     <!-- ==================== FULL-SCREEN LIVE WALLPAPER PEEK OVERLAY ==================== -->
     <FrameLayout

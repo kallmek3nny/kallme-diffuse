@@ -259,10 +259,12 @@ class MainActivity : Activity() {
         btnUnpinVibe = findViewById(R.id.btnUnpinVibe)
         PaletteHistoryStore.ensureLoaded(this)
 
-        // Pace the blurred background at 30 fps during settings browsing to halve preview GPU work;
-        // Full-Screen Peek temporarily restores 60 fps and clears the frosted blur.
-        previewView.maxFps = 30f
-        applyBackdropBlur(true)
+        // Render the blurred ambient backdrop directly from the 256px RGBA_F16 Kawase field at
+        // 20 fps (zero 50MB RenderEffect blur pyramid!), while previewShowcase runs the razor-sharp
+        // AGSL shader at 45 fps and Full-Screen Peek flips to full-screen 60 fps sharp AGSL.
+        previewView.backdropSoftMode = true
+        previewView.maxFps = 20f
+        previewShowcase.maxFps = 45f
 
         collectLiquidGlassViews(findViewById(R.id.rootFrame))
         installWindowInsets()
@@ -329,18 +331,9 @@ class MainActivity : Activity() {
     }
 
     private fun applyBackdropBlur(blurred: Boolean) {
+        previewView.backdropSoftMode = blurred
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            previewView.setRenderEffect(
-                if (blurred) {
-                    android.graphics.RenderEffect.createBlurEffect(
-                        24f,
-                        24f,
-                        android.graphics.Shader.TileMode.CLAMP
-                    )
-                } else {
-                    null
-                }
-            )
+            previewView.setRenderEffect(null)
         }
     }
 
@@ -578,7 +571,7 @@ class MainActivity : Activity() {
     private fun exitFullscreenPeek() {
         if (!isFullscreenPeek) return
         isFullscreenPeek = false
-        previewView.maxFps = 30f
+        previewView.maxFps = 20f
         applyBackdropBlur(true)
         fullscreenPeekOverlay.animate().alpha(0f).setDuration(180L).withEndAction {
             if (!isFullscreenPeek) fullscreenPeekOverlay.visibility = View.GONE
@@ -899,6 +892,7 @@ class MainActivity : Activity() {
     private fun selectRenderStyle(style: RenderStyle) {
         prefs.edit().putString(RenderStyle.PREF_KEY, style.prefValue).apply()
         refreshStyleSelection(style)
+        refreshBatteryStatus()
         DiffuseAppWidgetProvider.requestUpdate(this)
         previewShowcase.triggerPulse(0.75f)
         previewView.triggerPulse(0.65f)
@@ -946,6 +940,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun styleSliderValuePill(valueView: TextView, current: Int, defaultValue: Int) {
+        val modified = current != defaultValue
+        valueView.setBackgroundResource(
+            if (modified) R.drawable.liquid_value_pill_modified else R.drawable.liquid_value_pill
+        )
+        valueView.setTextColor(if (modified) 0xFFFFFFFF.toInt() else 0xC8FFFFFF.toInt())
+    }
+
     private fun bindSliders() {
         for (setting in sliderSettings) {
             val row = findViewById<View>(setting.rowId) ?: continue
@@ -962,12 +964,14 @@ class MainActivity : Activity() {
             val current = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
             seek.progress = current
             value.text = setting.format(current)
+            styleSliderValuePill(value, current, setting.defaultValue)
             seek.contentDescription = setting.label
             value.setOnClickListener {
                 if (seek.progress != setting.defaultValue) {
                     value.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     seek.progress = setting.defaultValue
                     prefs.edit().putInt(setting.key, setting.defaultValue).apply()
+                    styleSliderValuePill(value, setting.defaultValue, setting.defaultValue)
                     setActiveMoodChip(null)
                     if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
                     showToast("${setting.label} reset")
@@ -976,6 +980,7 @@ class MainActivity : Activity() {
             seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     value.text = setting.format(progress)
+                    styleSliderValuePill(value, progress, setting.defaultValue)
                     if (fromUser) {
                         prefs.edit().putInt(setting.key, progress).apply()
                         if (activeMoodLabel != null) setActiveMoodChip(null)
@@ -989,7 +994,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    value.setTextColor(0xD0FFFFFF.toInt())
+                    styleSliderValuePill(value, seek.progress, setting.defaultValue)
                     value.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 }
             })
@@ -1011,7 +1016,12 @@ class MainActivity : Activity() {
             toggle.setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(setting.key, checked).apply()
                 setting.groupId?.let { updateExpandableGroup(it, checked, animate = true) }
-                if (setting.key == "power_saver" || setting.key == "oled_low_battery_shield" || setting.key == "charging_pulse") {
+                if (setting.key == "power_saver" ||
+                    setting.key == "oled_low_battery_shield" ||
+                    setting.key == "charging_pulse" ||
+                    setting.key == "widget_on" ||
+                    setting.key == "center_art_on"
+                ) {
                     refreshBatteryStatus()
                 }
             }
@@ -1027,6 +1037,7 @@ class MainActivity : Activity() {
             val progress = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
             if (seek.progress != progress) seek.progress = progress
             value.text = setting.format(progress)
+            styleSliderValuePill(value, progress, setting.defaultValue)
         }
 
         for (setting in switchSettings) {
@@ -1051,12 +1062,17 @@ class MainActivity : Activity() {
         val layers = prefs.getIntCompat("fluid_detail", 3).coerceIn(1, 5)
         val fpsLabel = if (fpsCap <= 24) "${fpsCap} fps" else "24–${fpsCap} fps"
         val modeTag = if (powerSaver) "Eco" else "Adaptive"
+        val activeStyle = RenderStyle.fromPreference(
+            prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
+        )
+        val nativeOverlays = prefs.getBooleanCompat("widget_on", true) || prefs.getBooleanCompat("center_art_on", false)
+        val scalePct = if (nativeOverlays) 100 else (activeStyle.renderScale * 100f).toInt()
         val shieldTag = when {
             DiffuseWallpaperService.liveOledShieldActive -> "OLED shield ACTIVE"
             oledShieldOn -> "OLED shield <15%"
             else -> "OLED shield off"
         }
-        batteryStatusView.text = "$modeTag $fpsLabel · ${layers}L FP16 · $shieldTag"
+        batteryStatusView.text = "$modeTag $fpsLabel · ${scalePct}% HWC scale · ${layers}L FP16 · $shieldTag"
     }
 
     private fun updateExpandableGroup(groupId: Int, expanded: Boolean, animate: Boolean) {
@@ -1133,10 +1149,12 @@ class MainActivity : Activity() {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             requestPinHomeWidget()
         }
-        findViewById<Button>(R.id.btnLaunchDeskMode)?.setOnClickListener { view ->
+        val launchDesk = View.OnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             startActivity(Intent(this, DeskModeActivity::class.java))
         }
+        findViewById<View>(R.id.btnHeaderDeskMode)?.setOnClickListener(launchDesk)
+        findViewById<Button>(R.id.btnLaunchDeskMode)?.setOnClickListener(launchDesk)
         findViewById<Button>(R.id.btnDreamSettings)?.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }

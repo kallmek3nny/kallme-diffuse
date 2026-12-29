@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Whisper-light fade behind the floating Liquid Glass dock pill -->
     <gradient
         android:angle="270"
-        android:startColor="#00080B12"
-        android:centerColor="#7A080B12"
-        android:endColor="#C8080B12" />
+        android:startColor="#00070A12"
+        android:centerColor="#38070A12"
+        android:endColor="#86070A12" />
 </shape>

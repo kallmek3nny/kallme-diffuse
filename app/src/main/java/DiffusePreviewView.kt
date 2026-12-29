@@ -114,6 +114,18 @@ class DiffusePreviewView @JvmOverloads constructor(
             field = value.coerceIn(15f, 60f)
             frameIntervalNs = (1_000_000_000L / field).toLong()
         }
+    /**
+     * When true, renders the Kawase-blurred RGBA_F16 album field directly with slow orbital zoom
+     * and smooth crossfades instead of stacking a full-screen GPU AGSL shader + 24px RenderEffect
+     * blur pyramid (saves ~50 MB scratch GPU VRAM & cuts backdrop GPU cost ~40x).
+     */
+    var backdropSoftMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            uniformsDirty = true
+            invalidate()
+        }
     private var frameIntervalNs: Long = (1_000_000_000L / 60f).toLong()
 
     // Animation state
@@ -355,11 +367,11 @@ class DiffusePreviewView @JvmOverloads constructor(
             demoTransitionProgress = (demoTransitionProgress + dtSec / demoDuration).coerceAtMost(1f)
         }
 
-        if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 500_000L) {
+        if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 3_500_000L) {
             invalidate()
             lastDrawTimeNs = frameTimeNanos
         }
-        val nextDelayMs = ((lastDrawTimeNs + frameIntervalNs - System.nanoTime()) / 1_000_000L - 4L).coerceAtLeast(0L)
+        val nextDelayMs = ((lastDrawTimeNs + frameIntervalNs - System.nanoTime()) / 1_000_000L - 2L).coerceAtLeast(0L)
         choreographer.postFrameCallbackDelayed(this, nextDelayMs)
     }
 
@@ -410,6 +422,11 @@ class DiffusePreviewView @JvmOverloads constructor(
         // Combine subtle organic breathing + user tap pulse for beat preview.
         val breathPulse = (0.14f + 0.14f * sin(noiseClock * 2.2f)) * (ogUserStrength.coerceIn(0f, 1.5f) * 0.35f)
         val totalBorder = ((breathPulse + syntheticPulse * (0.75f + 0.35f * userBeatPulse)) * 0.35f).coerceIn(0f, 0.65f)
+
+        if (backdropSoftMode) {
+            drawSoftBackdrop(canvas, w, h, field, prevField, easedMix, totalBorder)
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated && !shaderFailed) {
             try {
@@ -514,6 +531,58 @@ class DiffusePreviewView @JvmOverloads constructor(
         fieldPaint.colorFilter = null
         canvas.drawRect(0f, 0f, w, h, fieldPaint)
         fieldPaint.shader = null
+    }
+
+    private fun drawSoftBackdrop(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        field: Bitmap,
+        oldField: Bitmap?,
+        fieldMix: Float,
+        borderValue: Float
+    ) {
+        val drift = noiseClock * 0.42f
+        val zoom = 1.24f + borderValue * 0.32f
+        val fw = field.width.toFloat().coerceAtLeast(1f)
+        val fh = field.height.toFloat().coerceAtLeast(1f)
+        fallbackMatrix.reset()
+        val sx = (w / fw) * zoom
+        val sy = (h / fh) * zoom
+        fallbackMatrix.postScale(sx, sy)
+        val extraX = fw * sx - w
+        val extraY = fh * sy - h
+        fallbackMatrix.postTranslate(
+            -extraX * (0.5f + 0.45f * sin(drift)),
+            -extraY * (0.5f + 0.45f * cos(drift * 0.78f))
+        )
+
+        fieldPaint.colorFilter = tuneFilter
+        if (oldField != null && fieldMix < 0.999f) {
+            val prevSh = cachedFieldShader(oldField, previous = true)
+            prevSh.setLocalMatrix(fallbackMatrix)
+            fieldPaint.shader = prevSh
+            fieldPaint.alpha = 255
+            canvas.drawRect(0f, 0f, w, h, fieldPaint)
+            prevSh.setLocalMatrix(null)
+
+            val newSh = cachedFieldShader(field, previous = false)
+            newSh.setLocalMatrix(fallbackMatrix)
+            fieldPaint.shader = newSh
+            fieldPaint.alpha = (fieldMix * 255f).toInt().coerceIn(0, 255)
+            canvas.drawRect(0f, 0f, w, h, fieldPaint)
+            newSh.setLocalMatrix(null)
+        } else {
+            val newSh = cachedFieldShader(field, previous = false)
+            newSh.setLocalMatrix(fallbackMatrix)
+            fieldPaint.shader = newSh
+            fieldPaint.alpha = 255
+            canvas.drawRect(0f, 0f, w, h, fieldPaint)
+            newSh.setLocalMatrix(null)
+        }
+        fieldPaint.alpha = 255
+        fieldPaint.shader = null
+        fieldPaint.colorFilter = null
     }
 
     private fun drawCanvasFallback(canvas: Canvas, w: Float, h: Float, field: Bitmap, borderValue: Float) {

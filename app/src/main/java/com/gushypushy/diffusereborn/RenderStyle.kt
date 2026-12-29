@@ -29,6 +29,7 @@ enum class RenderStyle(
     val swatchStart: Int,
     val swatchEnd: Int,
     val usesAnimUniforms: Boolean,
+    val renderScale: Float,
     private val shaderSource: String
 ) {
     OG_DIFFUSE(
@@ -39,6 +40,7 @@ enum class RenderStyle(
         swatchStart = 0xFF6B8EF7.toInt(),
         swatchEnd = 0xFF9C6BF5.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.60f,
         shaderSource = OG_DIFFUSE_AGSL
     ),
     MESH_AURA(
@@ -49,6 +51,7 @@ enum class RenderStyle(
         swatchStart = 0xFFFF6EA8.toInt(),
         swatchEnd = 0xFF56C6FF.toInt(),
         usesAnimUniforms = true,
+        renderScale = 0.60f,
         shaderSource = SHARED_HEADER + MESH_AURA_MAIN
     ),
     LIQUID_GLASS(
@@ -59,6 +62,7 @@ enum class RenderStyle(
         swatchStart = 0xFF7BE8FF.toInt(),
         swatchEnd = 0xFF7B8BFF.toInt(),
         usesAnimUniforms = true,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + LIQUID_GLASS_MAIN
     ),
     AURORA_SILK(
@@ -69,6 +73,7 @@ enum class RenderStyle(
         swatchStart = 0xFF39E6B8.toInt(),
         swatchEnd = 0xFF7D5CFF.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.60f,
         shaderSource = SHARED_HEADER + AURORA_SILK_MAIN
     ),
     FLUTED_GLASS(
@@ -79,6 +84,7 @@ enum class RenderStyle(
         swatchStart = 0xFFB8D4FF.toInt(),
         swatchEnd = 0xFF4F6FA8.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + FLUTED_GLASS_MAIN
     ),
     MOLTEN_MARBLE(
@@ -89,6 +95,7 @@ enum class RenderStyle(
         swatchStart = 0xFFF2A65A.toInt(),
         swatchEnd = 0xFF9C4A7A.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + MOLTEN_MARBLE_MAIN
     ),
     PRISM_RIPPLES(
@@ -99,6 +106,7 @@ enum class RenderStyle(
         swatchStart = 0xFF4BE2FF.toInt(),
         swatchEnd = 0xFFFF7BD5.toInt(),
         usesAnimUniforms = true,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + PRISM_RIPPLES_MAIN
     ),
     CAUSTICS(
@@ -109,6 +117,7 @@ enum class RenderStyle(
         swatchStart = 0xFF4EF0E0.toInt(),
         swatchEnd = 0xFF3A82F6.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + CAUSTICS_MAIN
     ),
     SOLAR_ECLIPSE(
@@ -119,6 +128,7 @@ enum class RenderStyle(
         swatchStart = 0xFFFF8F52.toInt(),
         swatchEnd = 0xFF282040.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + SOLAR_ECLIPSE_MAIN
     ),
     SILK_CONTOURS(
@@ -129,6 +139,7 @@ enum class RenderStyle(
         swatchStart = 0xFFA68BFF.toInt(),
         swatchEnd = 0xFF43C6AC.toInt(),
         usesAnimUniforms = false,
+        renderScale = 0.78f,
         shaderSource = SHARED_HEADER + SILK_CONTOURS_MAIN
     );
 
@@ -447,10 +458,14 @@ private const val OG_DIFFUSE_AGSL = """
     float noise(float2 st) {
         float2 i = floor(st);
         float2 f = fract(st);
-        float4 x = float4(i.x, i.x + 1.0, i.x, i.x + 1.0);
-        float4 y = float4(i.y, i.y, i.y + 1.0, i.y + 1.0);
-        float4 p = fract(x * 0.1031) + fract(y * 0.1618034);
-        float4 q = fract(x * 0.0973 + y * 0.1319);
+        float2 ix = float2(i.x, i.x + 1.0);
+        float2 iy = float2(i.y, i.y + 1.0);
+        float2 px = fract(ix * 0.1031);
+        float2 py = fract(iy * 0.1618034);
+        float4 p = float4(px.x, px.y, px.x, px.y) + float4(py.x, py.x, py.y, py.y);
+        float2 qx = ix * 0.0973;
+        float2 qy = iy * 0.1319;
+        float4 q = fract(float4(qx.x, qx.y, qx.x, qx.y) + float4(qy.x, qy.x, qy.y, qy.y));
         float4 r = p * (q + 33.33) + q * 19.19;
         float4 h = fract(r * (p + q + 0.5));
         float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -464,16 +479,15 @@ private const val OG_DIFFUSE_AGSL = """
         return m * m * (3.0 - 2.0 * m);
     }
 
-    const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
+    const float2x2 FBM_ROT_FREQ = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256) * frequency;
 
     float fbm(float2 st) {
         float v = 0.0;
         float a = 0.5;
         float2 shift = st * 0.5;
-        float2x2 rotFreq = FBM_ROT * frequency;
         for (int i = 0; i < NOISE_LAYERS; ++i) {
             v += a * noise(st);
-            st = rotFreq * st + shift;
+            st = FBM_ROT_FREQ * st + shift;
             a *= persistence;
         }
         return v;
@@ -597,10 +611,14 @@ private const val SHARED_HEADER = """
     float noise(float2 st) {
         float2 i = floor(st);
         float2 f = fract(st);
-        float4 x = float4(i.x, i.x + 1.0, i.x, i.x + 1.0);
-        float4 y = float4(i.y, i.y, i.y + 1.0, i.y + 1.0);
-        float4 p = fract(x * 0.1031) + fract(y * 0.1618034);
-        float4 q = fract(x * 0.0973 + y * 0.1319);
+        float2 ix = float2(i.x, i.x + 1.0);
+        float2 iy = float2(i.y, i.y + 1.0);
+        float2 px = fract(ix * 0.1031);
+        float2 py = fract(iy * 0.1618034);
+        float4 p = float4(px.x, px.y, px.x, px.y) + float4(py.x, py.x, py.y, py.y);
+        float2 qx = ix * 0.0973;
+        float2 qy = iy * 0.1319;
+        float4 q = fract(float4(qx.x, qx.y, qx.x, qx.y) + float4(qy.x, qy.x, qy.y, qy.y));
         float4 r = p * (q + 33.33) + q * 19.19;
         float4 h = fract(r * (p + q + 0.5));
         float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -613,16 +631,15 @@ private const val SHARED_HEADER = """
         return m * m * (3.0 - 2.0 * m);
     }
 
-    const float2x2 FBM_ROT = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
+    const float2x2 FBM_ROT_FREQ = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256) * frequency;
 
     float fbm(float2 st) {
         float v = 0.0;
         float a = 0.5;
         float2 shift = st * 0.5;
-        float2x2 rotFreq = FBM_ROT * frequency;
         for (int i = 0; i < NOISE_LAYERS; ++i) {
             v += a * noise(st);
-            st = rotFreq * st + shift;
+            st = FBM_ROT_FREQ * st + shift;
             a *= persistence;
         }
         return v;
