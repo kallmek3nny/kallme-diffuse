@@ -469,15 +469,16 @@ private const val OG_DIFFUSE_AGSL = """
         float4 q = fract(float4(qx.x, qx.y, qx.x, qx.y) + float4(qy.x, qy.x, qy.y, qy.y));
         float4 r = p * (q + 33.33) + q * 19.19;
         float4 h = fract(r * (p + q + 0.5));
-        float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-        float2 m = mix(float2(h.x, h.z), float2(h.y, h.w), u.x);
-        return mix(m.x, m.y, u.y);
+        half2 f16 = half2(f);
+        half2 u = f16 * f16 * f16 * (f16 * (f16 * half(6.0) - half(15.0)) + half(10.0));
+        half2 m = mix(half2(h.x, h.z), half2(h.y, h.w), u.x);
+        return float(mix(m.x, m.y, u.y));
     }
 
     // Smooth C1 mirrored reflection prevents hard clamp smears at high Field Scale values.
     float2 foldFieldUv(float2 uv) {
-        float2 m = abs(fract(uv * 0.5 + 0.5) * 2.0 - 1.0);
-        return m * m * (3.0 - 2.0 * m);
+        half2 m = half2(abs(fract(uv * 0.5 + 0.5) * 2.0 - 1.0));
+        return float2(m * m * (half(3.0) - half(2.0) * m));
     }
 
     const float2x2 FBM_ROT_FREQ = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256) * frequency;
@@ -626,14 +627,15 @@ private const val SHARED_HEADER = """
         float4 q = fract(float4(qx.x, qx.y, qx.x, qx.y) + float4(qy.x, qy.x, qy.y, qy.y));
         float4 r = p * (q + 33.33) + q * 19.19;
         float4 h = fract(r * (p + q + 0.5));
-        float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-        float2 m = mix(float2(h.x, h.z), float2(h.y, h.w), u.x);
-        return mix(m.x, m.y, u.y);
+        half2 f16 = half2(f);
+        half2 u = f16 * f16 * f16 * (f16 * (f16 * half(6.0) - half(15.0)) + half(10.0));
+        half2 m = mix(half2(h.x, h.z), half2(h.y, h.w), u.x);
+        return float(mix(m.x, m.y, u.y));
     }
 
     float2 foldFieldUv(float2 uv) {
-        float2 m = abs(fract(uv * 0.5 + 0.5) * 2.0 - 1.0);
-        return m * m * (3.0 - 2.0 * m);
+        half2 m = half2(abs(fract(uv * 0.5 + 0.5) * 2.0 - 1.0));
+        return float2(m * m * (half(3.0) - half(2.0) * m));
     }
 
     const float2x2 FBM_ROT_FREQ = float2x2(0.87758256, 0.47942554, -0.47942554, 0.87758256) * frequency;

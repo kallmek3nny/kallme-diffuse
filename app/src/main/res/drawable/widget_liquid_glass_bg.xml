@@ -5,13 +5,13 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="135"
-                android:startColor="#8C151B28"
-                android:centerColor="#720D121E"
-                android:endColor="#860B0F19" />
+                android:startColor="#94182030"
+                android:centerColor="#760E1422"
+                android:endColor="#8A0B101B" />
             <corners android:radius="26dp" />
             <stroke
                 android:width="1dp"
-                android:color="#52FFFFFF" />
+                android:color="#5AFFFFFF" />
         </shape>
     </item>
     <!-- Curved upper liquid meniscus specular highlight -->
@@ -23,14 +23,14 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
-                android:startColor="#34FFFFFF"
-                android:centerColor="#04FFFFFF"
+                android:startColor="#3CFFFFFF"
+                android:centerColor="#06FFFFFF"
                 android:centerY="0.28"
                 android:endColor="#00FFFFFF" />
             <corners android:radius="25dp" />
         </shape>
     </item>
-    <!-- Subtle bottom caustic bounce -->
+    <!-- Subtle bottom caustic bounce & inner optical bevel -->
     <item
         android:left="2dp"
         android:top="2dp"
@@ -39,7 +39,7 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="90"
-                android:startColor="#1AFFFFFF"
+                android:startColor="#20FFFFFF"
                 android:centerColor="#00FFFFFF"
                 android:centerY="0.16"
                 android:endColor="#00FFFFFF" />

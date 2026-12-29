@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pageTune"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Quick vibes" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/quickMoodsRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Audio reactivity" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <TextView
+            style="@style/CardCaption"
+            android:text="Optional microphone access lets bass and treble drive the shader pulse. Sleeps automatically while paused." />
+
+        <include
+            android:id="@+id/rowBeat"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowOgStrength"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowFluidResponse"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowFluidTreble"
+            layout="@layout/item_slider" />
+
+        <View style="@style/GlassDivider" />
+
+        <include
+            android:id="@+id/rowAdaptiveTempo"
+            layout="@layout/item_switch" />
+
+        <LinearLayout
+            android:id="@+id/groupAdaptiveTempo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <include
+                android:id="@+id/rowAdaptiveTempoStrength"
+                layout="@layout/item_slider" />
+
+            <TextView
+                android:id="@+id/textTempoStatus"
+                style="@style/CardCaption"
+                android:text="Tracks BPM &amp; song energy while music plays on the home screen." />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnAudioPermission"
+            style="@style/CardButton"
+            android:layout_marginTop="10dp"
+            android:text="Allow audio response" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Colour &amp; finish" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <include
+            android:id="@+id/rowSat"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowBright"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowHue"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowFluidContrast"
+            layout="@layout/item_slider" />
+
+        <View style="@style/GlassDivider" />
+
+        <include
+            android:id="@+id/rowVignette"
+            layout="@layout/item_slider" />
+
+        <include
+            android:id="@+id/rowGrain"
+            layout="@layout/item_slider" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Fluid motion" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <include android:id="@+id/rowFluidTurbulence" layout="@layout/item_slider" />
+        <include android:id="@+id/rowFluidSwirl" layout="@layout/item_slider" />
+        <include android:id="@+id/rowFluidStretch" layout="@layout/item_slider" />
+        <include android:id="@+id/rowFluidMorph" layout="@layout/item_slider" />
+        <include android:id="@+id/rowFluidFps" layout="@layout/item_slider" />
+
+        <Button
+            android:id="@+id/btnToggleAdvancedFluid"
+            style="@style/CardButton"
+            android:layout_marginTop="10dp"
+            android:text="Advanced noise &amp; vectors  +" />
+
+        <ViewStub
+            android:id="@+id/stubAdvancedFluid"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inflatedId="@+id/groupAdvancedFluid"
+            android:layout="@layout/page_tune_advanced" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+</LinearLayout>

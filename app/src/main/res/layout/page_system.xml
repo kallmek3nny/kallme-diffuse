@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pageSystem"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Permissions" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <TextView
+            android:id="@+id/textPermissionStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:lineSpacingExtra="3dp"
+            android:text="Checking notification access…"
+            android:textColor="#C4FFFFFF"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnNotifPerm"
+            style="@style/CardButton"
+            android:layout_marginTop="12dp"
+            android:text="Grant notification access" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Display &amp; battery" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <TextView
+            android:id="@+id/textBatteryStatus"
+            style="@style/CardCaption"
+            android:text="Adaptive 24–60 fps · 50% GPU layer · 3L FP16" />
+
+        <include
+            android:id="@+id/rowPowerSaver"
+            layout="@layout/item_switch" />
+
+        <View style="@style/GlassDivider" />
+
+        <include
+            android:id="@+id/rowChargingPulse"
+            layout="@layout/item_switch" />
+
+        <View style="@style/GlassDivider" />
+
+        <include
+            android:id="@+id/rowOledShield"
+            layout="@layout/item_switch" />
+
+        <View style="@style/GlassDivider" />
+
+        <include
+            android:id="@+id/rowForceDark"
+            layout="@layout/item_switch" />
+
+        <View style="@style/GlassDivider" />
+
+        <include
+            android:id="@+id/rowDebug"
+            layout="@layout/item_switch" />
+
+        <Button
+            android:id="@+id/btnTestChargePulse"
+            style="@style/CardButton"
+            android:layout_marginTop="10dp"
+            android:text="Preview charging pulse" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Presets" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <Button
+            android:id="@+id/btnSavePreset"
+            style="@style/CardButton"
+            android:layout_marginTop="4dp"
+            android:text="Save current settings" />
+
+        <Button
+            android:id="@+id/btnLoadPreset"
+            style="@style/CardButton"
+            android:layout_marginTop="8dp"
+            android:text="Load preset" />
+
+        <Button
+            android:id="@+id/btnResetAll"
+            style="@style/CardButtonDestructive"
+            android:layout_marginTop="12dp"
+            android:text="Reset to defaults" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+</LinearLayout>

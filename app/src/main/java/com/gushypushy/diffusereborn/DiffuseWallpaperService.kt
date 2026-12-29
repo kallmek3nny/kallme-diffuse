@@ -9,16 +9,11 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
-import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -33,12 +28,9 @@ import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.Surface
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -105,9 +97,6 @@ class DiffuseWallpaperService : WallpaperService() {
         @Volatile private var trebleEnergy = 0f
         private lateinit var prefs: SharedPreferences
 
-        // --- BLOB CONFIG ---
-        private lateinit var baseBlob: Bitmap
-        private val BLOB_COUNT = 8
         private val destRect = RectF()
 
         // --- SURGE & CHARGING PULSE LOGIC ---
@@ -245,46 +234,6 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
-        // --- RAIN / DROPLET CONFIG ---
-        private var isRainEnabled = false
-        private var userRainCount = 0
-        private var userRainSpeedMult = 1.0f
-        private var userRainSizeMult = 1.0f
-        private var userRainOpacity = 255
-        private var fluidEffectName = "Glass Rain"
-
-        private val MAX_RAIN = 300
-        private val rainX by lazy { FloatArray(MAX_RAIN) }
-        private val rainY by lazy { FloatArray(MAX_RAIN) }
-        private val rainSpeed by lazy { FloatArray(MAX_RAIN) }
-        private val rainSize by lazy { FloatArray(MAX_RAIN) }
-        private val rainAlpha by lazy { IntArray(MAX_RAIN) }
-        private val rainColor by lazy { IntArray(MAX_RAIN) }
-
-        private val rainPaint by lazy {
-            Paint().apply {
-                color = Color.WHITE
-                style = Paint.Style.FILL
-                isAntiAlias = true
-            }
-        }
-
-        // PARTICLES
-        private val MAX_PARTICLES = 100
-        private val partX by lazy { FloatArray(MAX_PARTICLES) }
-        private val partY by lazy { FloatArray(MAX_PARTICLES) }
-        private val partSpeed by lazy { FloatArray(MAX_PARTICLES) }
-        private val partAlpha by lazy { FloatArray(MAX_PARTICLES) }
-        private val particlePoints by lazy { FloatArray(MAX_PARTICLES * 2) }
-        private val particlePaint by lazy {
-            Paint().apply {
-                color = Color.WHITE
-                style = Paint.Style.FILL
-                isAntiAlias = false
-                strokeCap = Paint.Cap.ROUND
-            }
-        }
-
         // WIDGET PAINTS (lazy so native SkPaint memory stays zero when Now Playing overlay is off)
         private val titlePaint by lazy {
             Paint().apply {
@@ -315,13 +264,6 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
-        // PHYSICS
-        @Volatile private var touchX = -1000f
-        @Volatile private var touchY = -1000f
-        @Volatile private var isTouching = false
-        private val blobOffsetX = FloatArray(BLOB_COUNT)
-        private val blobOffsetY = FloatArray(BLOB_COUNT)
-
         private val gestureDetector by lazy {
             GestureDetector(this@DiffuseWallpaperService, object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDoubleTap(e: MotionEvent): Boolean {
@@ -345,28 +287,16 @@ class DiffuseWallpaperService : WallpaperService() {
         private var screenH = 0
 
         // COLORS & TRANSITION
-        private var drawingColors: MutableList<Int> = MusicListenerService.currentColors.toMutableList()
         private var oldColors: List<Int> = MusicListenerService.currentColors
         private var targetColors: List<Int> = MusicListenerService.currentColors
         private var fadeProgress = 1.0f
 
-        // SMOOTHNESS CONFIG
-        private var userFadeSpeed = 0.003f
-
         // SETTINGS
         private var userSpeed = 0.006f
-        private var userSizeMult = 1.0f
         private var userBright = 1.0f
         private var userBeatPulse = 1.0f
-        private var userBeatShake = 1.0f
-        private var userDensity = 180
-        private var userWander = 1.0f
         private var userSat = 1.0f
         private var userVignette = 0f
-        private var isDustEnabled = true
-        private var userDustOpacity = 0f
-        private var userDustSize = 1.0f
-        private var userDustCount = 50
         private var userGrainOpacity = 0.22f
         private var userGrainAlpha = 4
         private var isWidgetEnabled = true
@@ -378,91 +308,13 @@ class DiffuseWallpaperService : WallpaperService() {
         private var hasInkTrails = false
         private var inkPointerId = MotionEvent.INVALID_POINTER_ID
         private var isPowerSaver = false
-        private var isOledMode = false
         private var isLightMode = false
         private var isForceDarkIcons = false
         private var isDebug = false
         private var isDoubleTapEnabled = false
-
-        // TUNING VARS
         private var userHue = 0f
-        private var userBlobAlpha = 200
-        private var blendModeXfermode: PorterDuffXfermode? = null
-
-        private var isClassicMode = false
-        private var isOgDiffuseMode = false
-        private var isOgFluidMode = false
-        private var renderModeName = "Liquid (Reborn)"
-        private var liquidVariant = 0
-        private var activeBlobCount = BLOB_COUNT
-        private var userGlassSheen = 0.55f
-        private var userGlassWarp = 0.65f
-        private var userGlassDepth = 0.55f
-
-        // --- LIQUID MESH ---
-        private val MESH_COLS = 12
-        private val MESH_ROWS = 20
-        private val verts by lazy { FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2) }
-        private val origVerts by lazy { FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2) }
-        private val meshPaint by lazy {
-            Paint().apply {
-                isAntiAlias = true
-                isFilterBitmap = true
-                isDither = true
-            }
-        }
-        private val highlightPaint by lazy {
-            Paint().apply {
-                isAntiAlias = true
-                color = Color.WHITE
-                style = Paint.Style.STROKE
-                strokeWidth = 2f
-                alpha = 40
-            }
-        }
-        private val glassSheenPaint by lazy {
-            Paint().apply {
-                isAntiAlias = true
-                isDither = true
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-        }
-        private val glassFillPaint by lazy {
-            Paint().apply {
-                isAntiAlias = true
-                isDither = true
-                style = Paint.Style.FILL
-            }
-        }
-        private val glassEdgePaint by lazy {
-            Paint().apply {
-                isAntiAlias = true
-                isDither = true
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-        }
-        private val glassPath = Path()
-        private val glassPath2 by lazy { Path() }
-        private val albumGlassBgPaint by lazy {
-            Paint().apply {
-                isAntiAlias = false
-                isDither = true
-            }
-        }
-        private val albumGlassScrimPaint by lazy {
-            Paint().apply {
-                isAntiAlias = false
-                isDither = true
-                color = Color.BLACK
-            }
-        }
-        private var ogBackdropBitmap: Bitmap? = null
-        private var ogBackdropSource: Bitmap? = null
-        // --- REAL OG DIFFUSE (blurred-album field warped by FBM noise, à la the original GL app) ---
+        private val glassPath by lazy { Path() }
+        // --- REAL OG DIFFUSE (blurred-album field warped by FBM noise, a la the original GL app) ---
         // Colour tuning (saturation / brightness / hue) folded directly into the GPU shader as a
         // 3x3 FP16 matrix (zero Skia ColorMatrixColorFilter post-pass); ColorFilter kept for API < 33 fallback.
         private var ogTuneFilter: android.graphics.ColorMatrixColorFilter? = null
@@ -559,31 +411,14 @@ class DiffuseWallpaperService : WallpaperService() {
         // for the blur spectrum while staying 4x smaller (512 KB, L2-cache resident on mobile GPUs).
         private val ogFieldPx = 256            // resolution of the soft color field
         private val ogBlendPaint by lazy { Paint().apply { isAntiAlias = true; isFilterBitmap = true } }
-        private val ogBackdropPaint by lazy {
-            Paint().apply {
-                isAntiAlias = true
-                isFilterBitmap = true
-                isDither = true
-            }
-        }
         private val ogOverlayPaint by lazy {
             Paint().apply {
                 isAntiAlias = false
                 isDither = true
             }
         }
-        private val ogScrimPaint by lazy {
-            Paint().apply {
-                isAntiAlias = false
-                isDither = true
-                color = Color.BLACK
-            }
-        }
-        private var meshBitmap: Bitmap? = null
-        private var meshCanvas: Canvas? = null
 
         // DEBUG FPS
-        private var lastTime = 0L
         private var frames = 0
         private var fps = 0
         private val debugPaint by lazy {
@@ -594,21 +429,6 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
-        // PAINTS ARRAY
-        private val paints by lazy {
-            ArrayList<Paint>(BLOB_COUNT).apply {
-                for (i in 0 until BLOB_COUNT) {
-                    add(Paint().apply {
-                        isFilterBitmap = true
-                        isAntiAlias = true
-                        isDither = true
-                        alpha = 200
-                    })
-                }
-            }
-        }
-
-        private val positions by lazy { FloatArray(BLOB_COUNT * 2) }
         private var time = 0f
         private val hsvCache = FloatArray(3)
 
@@ -681,14 +501,12 @@ class DiffuseWallpaperService : WallpaperService() {
                     thermalListenerRegistered = false
                 }
                 prefs.unregisterOnSharedPreferenceChangeListener(this)
-                if (::baseBlob.isInitialized) baseBlob.recycle()
                 vignetteBitmap?.recycle()
                 vignetteShader = null
                 if (centerArtBitmap != null && centerArtBitmap !== MusicListenerService.currentAlbumArt) {
                     centerArtBitmap?.recycle()
                 }
                 centerArtBitmap = null
-                ogBackdropBitmap?.recycle()
                 // Drop pending main-thread publishes; shared fields from DiffuseFieldBuilder are
                 // released via nulling (never recycled manually since previews may still sample them).
                 ogFieldHandler.removeCallbacksAndMessages(null)
@@ -769,109 +587,6 @@ class DiffuseWallpaperService : WallpaperService() {
             super.onSurfaceDestroyed(holder)
         }
 
-        private fun createBaseBlob() {
-            val size = 1024
-            if (::baseBlob.isInitialized && !baseBlob.isRecycled) {
-                baseBlob.recycle()
-            }
-            baseBlob = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(baseBlob)
-            val paint = Paint().apply {
-                isAntiAlias = true
-                isDither = true
-                isFilterBitmap = true
-                color = Color.WHITE
-                maskFilter = BlurMaskFilter(size / 4f, BlurMaskFilter.Blur.NORMAL)
-            }
-
-            val shapeMode = prefs.getString("blob_shape", "Circle (Default)")
-            val cx = size / 2f
-            val cy = size / 2f
-            val radius = size / 8f
-
-            when (shapeMode) {
-                "Soft Square" -> {
-                    val r = radius * 1.28f
-                    destRect.set(cx - r, cy - r, cx + r, cy + r)
-                    canvas.drawRoundRect(destRect, r * 0.52f, r * 0.52f, paint)
-                }
-                "Ribbon" -> {
-                    canvas.save()
-                    canvas.rotate(-24f, cx, cy)
-                    destRect.set(cx - radius * 2.3f, cy - radius * 0.78f, cx + radius * 2.3f, cy + radius * 0.78f)
-                    canvas.drawRoundRect(destRect, radius, radius, paint)
-                    canvas.restore()
-                }
-                "Petal" -> {
-                    val path = Path()
-                    path.moveTo(cx, cy - radius * 1.85f)
-                    path.cubicTo(cx + radius * 1.9f, cy - radius * 1.1f, cx + radius * 1.75f, cy + radius * 1.25f, cx, cy + radius * 1.85f)
-                    path.cubicTo(cx - radius * 1.75f, cy + radius * 1.25f, cx - radius * 1.9f, cy - radius * 1.1f, cx, cy - radius * 1.85f)
-                    path.close()
-                    canvas.drawPath(path, paint)
-                }
-                "Comet" -> {
-                    val path = Path()
-                    path.moveTo(cx - radius * 2.6f, cy)
-                    path.cubicTo(cx - radius * 1.2f, cy - radius * 1.4f, cx + radius * 1.65f, cy - radius * 1.05f, cx + radius * 2.15f, cy)
-                    path.cubicTo(cx + radius * 1.65f, cy + radius * 1.05f, cx - radius * 1.2f, cy + radius * 1.4f, cx - radius * 2.6f, cy)
-                    path.close()
-                    canvas.drawPath(path, paint)
-                }
-                "Hexagon" -> {
-                    val path = Path()
-                    val section = (2.0 * Math.PI / 6).toFloat()
-                    path.moveTo(
-                        (cx + radius * cos(0.0)).toFloat(),
-                        (cy + radius * sin(0.0)).toFloat()
-                    )
-                    for (i in 1 until 6) {
-                        path.lineTo(
-                            (cx + radius * cos(section * i)).toFloat(),
-                            (cy + radius * sin(section * i)).toFloat()
-                        )
-                    }
-                    path.close()
-                    canvas.drawPath(path, paint)
-                }
-                "Diamond" -> {
-                    val path = Path()
-                    val dR = radius * 1.2f
-                    path.moveTo(cx, cy - dR)
-                    path.lineTo(cx + dR, cy)
-                    path.lineTo(cx, cy + dR)
-                    path.lineTo(cx - dR, cy)
-                    path.close()
-                    canvas.drawPath(path, paint)
-                }
-                "Cloud" -> {
-                    canvas.drawCircle(cx - radius*0.5f, cy, radius*0.8f, paint)
-                    canvas.drawCircle(cx + radius*0.5f, cy, radius*0.8f, paint)
-                    canvas.drawCircle(cx, cy - radius*0.5f, radius, paint)
-                }
-                else -> {
-                    canvas.drawCircle(cx, cy, radius, paint)
-                }
-            }
-        }
-
-        private fun resetRainDrop(i: Int, randomY: Boolean) {
-            rainX[i] = (Math.random() * 2000).toFloat()
-            rainY[i] = if (randomY) (Math.random() * 3000).toFloat() else -(Math.random() * 500).toFloat()
-
-            val palette = MusicListenerService.currentColors
-            if (palette.isNotEmpty()) {
-                rainColor[i] = palette[(Math.random() * palette.size).toInt()]
-            } else {
-                rainColor[i] = Color.WHITE
-            }
-
-            val sizeVar = Math.random().toFloat()
-            rainSize[i] = (2f + (sizeVar * 6f)) * userRainSizeMult
-            rainSpeed[i] = 5f + (sizeVar * 15f)
-            rainAlpha[i] = 50 + (sizeVar * 150).toInt()
-        }
-
         private fun lerpColor(c1: Int, c2: Int, p: Float): Int {
             val inv = 1.0f - p
             val a = (Color.alpha(c1) * inv + Color.alpha(c2) * p).toInt()
@@ -879,69 +594,6 @@ class DiffuseWallpaperService : WallpaperService() {
             val g = (Color.green(c1) * inv + Color.green(c2) * p).toInt()
             val b = (Color.blue(c1) * inv + Color.blue(c2) * p).toInt()
             return Color.argb(a, r, g, b)
-        }
-
-        private fun stylePaletteColor(index: Int): Int {
-            val palettes = arrayOf(
-                intArrayOf(Color.rgb(85, 214, 255), Color.rgb(166, 114, 255), Color.rgb(214, 242, 255), Color.rgb(68, 255, 204)),
-                intArrayOf(Color.rgb(70, 255, 190), Color.rgb(255, 104, 218), Color.rgb(92, 161, 255), Color.rgb(255, 231, 126)),
-                intArrayOf(Color.rgb(255, 53, 214), Color.rgb(49, 231, 255), Color.rgb(255, 221, 65), Color.rgb(125, 78, 255)),
-                intArrayOf(Color.rgb(18, 246, 255), Color.rgb(255, 38, 170), Color.rgb(117, 83, 255), Color.rgb(57, 92, 255)),
-                intArrayOf(Color.rgb(255, 76, 28), Color.rgb(255, 164, 42), Color.rgb(255, 33, 86), Color.rgb(95, 21, 12)),
-                intArrayOf(Color.rgb(38, 236, 221), Color.rgb(30, 111, 255), Color.rgb(151, 255, 238), Color.rgb(7, 45, 105)),
-                intArrayOf(Color.rgb(44, 33, 86), Color.rgb(116, 49, 146), Color.rgb(232, 223, 255), Color.rgb(17, 18, 30)),
-                intArrayOf(Color.rgb(194, 222, 255), Color.rgb(107, 159, 255), Color.rgb(224, 245, 255), Color.rgb(112, 255, 229))
-            )
-            val palette = palettes[liquidVariant.coerceIn(0, palettes.lastIndex)]
-            return palette[index % palette.size]
-        }
-
-        private fun styleBackgroundSeed(): Int {
-            return when (liquidVariant) {
-                1 -> Color.rgb(8, 38, 43)
-                2 -> Color.rgb(28, 7, 68)
-                3 -> Color.rgb(13, 5, 48)
-                4 -> Color.rgb(48, 7, 6)
-                5 -> Color.rgb(4, 24, 52)
-                6 -> Color.rgb(8, 8, 18)
-                7 -> Color.rgb(12, 18, 34)
-                else -> Color.rgb(8, 26, 36)
-            }
-        }
-
-        private fun albumGlassColor(rawColor: Int, index: Int): Int {
-            val tuned = applyTuning(rawColor)
-            Color.colorToHSV(tuned, hsvCache)
-            val hueOffset = when (liquidVariant) {
-                1 -> index * 7f
-                2 -> index * 15f
-                3 -> index * 10f
-                4 -> -10f + index * 4f
-                5 -> 160f + index * 4f
-                6 -> index * 3f
-                7 -> index * 2f
-                else -> index * 4f
-            }
-            if (liquidVariant == 5) {
-                hsvCache[0] = (hsvCache[0] * 0.45f + hueOffset) % 360f
-            } else {
-                hsvCache[0] = (hsvCache[0] + hueOffset) % 360f
-            }
-            val satFloor = when (liquidVariant) {
-                6, 7 -> 0.28f
-                else -> 0.48f
-            }
-            hsvCache[1] = (hsvCache[1] * 1.18f).coerceAtLeast(satFloor).coerceIn(0f, 1f)
-            hsvCache[2] = (hsvCache[2] * 1.06f).coerceIn(0.16f, 1f)
-            return Color.HSVToColor(Color.alpha(tuned), hsvCache)
-        }
-
-        private fun albumGlassBackground(rawColor: Int, darken: Float): Int {
-            val tuned = albumGlassColor(rawColor, 0)
-            Color.colorToHSV(tuned, hsvCache)
-            hsvCache[1] = (hsvCache[1] * 0.95f).coerceIn(0.28f, 0.95f)
-            hsvCache[2] = (hsvCache[2] * darken).coerceIn(0.035f, 0.34f)
-            return Color.HSVToColor(255, hsvCache)
         }
 
         private fun applyTuning(color: Int): Int {
@@ -974,44 +626,6 @@ class DiffuseWallpaperService : WallpaperService() {
             applySurfaceFrameRate()
         }
 
-        private fun buildVignetteBitmap(width: Int, height: Int): Bitmap? {
-            if (width <= 0 || height <= 0) return null
-            val radius = hypot(width.toDouble(), height.toDouble()).toFloat() / 1.2f
-            vignettePaint.shader = android.graphics.RadialGradient(
-                width / 2f, height / 2f, radius,
-                intArrayOf(Color.TRANSPARENT, Color.BLACK),
-                floatArrayOf(0.4f, 1.0f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            return try {
-                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-                    Canvas(it).drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignettePaint)
-                }
-            } finally {
-                vignettePaint.shader = null
-            }
-        }
-
-        private fun initMesh(w: Int, h: Int) {
-            val cellW = w.toFloat() / MESH_COLS
-            val cellH = h.toFloat() / MESH_ROWS
-            var index = 0
-            for (y in 0..MESH_ROWS) {
-                val fy = y * cellH
-                for (x in 0..MESH_COLS) {
-                    val fx = x * cellW
-                    origVerts[index * 2] = fx
-                    origVerts[index * 2 + 1] = fy
-                    verts[index * 2] = fx
-                    verts[index * 2 + 1] = fy
-                    index++
-                }
-            }
-            meshBitmap?.recycle()
-            meshBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            meshCanvas = Canvas(meshBitmap!!)
-        }
-
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
             if (key == "allowed_apps" || key == "blocked_apps") return
             updateSettings()
@@ -1029,10 +643,6 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
             }
             return super.onComputeColors()
-        }
-
-        private fun isGlassRenderMode(): Boolean {
-            return renderModeName != "Liquid (Reborn)" && !isClassicMode && !isOgDiffuseMode && !isOgFluidMode
         }
 
         /**
@@ -1077,8 +687,10 @@ class DiffuseWallpaperService : WallpaperService() {
             // --- Now Playing overlay ---
             isWidgetEnabled = prefs.getBooleanCompat("widget_on", true)
             userWidgetScale = 0.5f + (prefs.getIntCompat("widget_scale", 50).toFloat() / 50f)
-            titlePaint.textSize = 50f * userWidgetScale
-            artistPaint.textSize = 35f * userWidgetScale
+            if (isWidgetEnabled) {
+                titlePaint.textSize = 50f * userWidgetScale
+                artistPaint.textSize = 35f * userWidgetScale
+            }
             userPosX = prefs.getIntCompat("pos_x", 50).toFloat() / 100f
             userPosY = prefs.getIntCompat("pos_y", 50).toFloat() / 100f
 
@@ -1106,7 +718,6 @@ class DiffuseWallpaperService : WallpaperService() {
             isForceDarkIcons = prefs.getBooleanCompat("force_dark_icons", false)
 
             ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
-            userFadeSpeed = (1f / (ogFadeSeconds * 60f)).coerceIn(0.0005f, 0.2f)
             currentTransitionStyle = TransitionStyle.fromPreference(
                 prefs.getString(TransitionStyle.PREF_KEY, TransitionStyle.CROSSFADE.prefValue)
             )
@@ -1120,11 +731,6 @@ class DiffuseWallpaperService : WallpaperService() {
                 compiledStyle = null
                 ogWarpFailed = false
             }
-            renderModeName = currentStyle.prefValue
-            isOgDiffuseMode = true
-            isClassicMode = false
-            isOgFluidMode = false
-            liquidVariant = 0
 
             if (wasForceDark != isForceDarkIcons && Build.VERSION.SDK_INT >= 27) {
                 notifyColorsChanged()
@@ -1306,22 +912,20 @@ class DiffuseWallpaperService : WallpaperService() {
                 lastVisualizerPlayingState = false
             }
 
-            if (isOgDiffuseMode) {
-                ogPendingDtSec += dtSec
-                if (ogFadeProgress < 1f) {
-                    ogFadeProgress = (ogFadeProgress + dtSec / ogFadeSeconds).coerceAtMost(1f)
-                    if (ogFadeProgress == 1f) {
-                        ogFieldOld = null
-                        ogOldFieldShaderBitmap = null
-                        ogOldFieldShader = null
-                    }
+            ogPendingDtSec += dtSec
+            if (ogFadeProgress < 1f) {
+                ogFadeProgress = (ogFadeProgress + dtSec / ogFadeSeconds).coerceAtMost(1f)
+                if (ogFadeProgress == 1f) {
+                    ogFieldOld = null
+                    ogOldFieldShaderBitmap = null
+                    ogOldFieldShader = null
                 }
-                val tempoSpeed = if (isPlayingNow && isAdaptiveTempoEnabled) tempoTracker.speedMultiplier else 1f
-                val playSpeed = (if (isPlayingNow) OG_SPEED_PLAYING * tempoSpeed else OG_SPEED_PLAYING * fluidPausedSpeed) * ogUserSpeed
-                ogSpeedEased += (playSpeed - ogSpeedEased) * dtSec * OG_SPEED_EASE
-                ogNoiseClock += dtSec * ogSpeedEased
-                if (ogNoiseClock > OG_TIME_WRAP) ogNoiseClock -= OG_TIME_WRAP
             }
+            val tempoSpeed = if (isPlayingNow && isAdaptiveTempoEnabled) tempoTracker.speedMultiplier else 1f
+            val playSpeed = (if (isPlayingNow) OG_SPEED_PLAYING * tempoSpeed else OG_SPEED_PLAYING * fluidPausedSpeed) * ogUserSpeed
+            ogSpeedEased += (playSpeed - ogSpeedEased) * dtSec * OG_SPEED_EASE
+            ogNoiseClock += dtSec * ogSpeedEased
+            if (ogNoiseClock > OG_TIME_WRAP) ogNoiseClock -= OG_TIME_WRAP
 
             if (surgeProgress > 0.01f) {
                 surgeProgress *= kotlin.math.exp(-3.71f * dtSec)
@@ -1519,315 +1123,8 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
-        private fun updateBlobPositions(w: Float, h: Float, glassy: Boolean) {
-            val wanderX = w * 0.36f * userWander
-            val wanderY = h * 0.28f * userWander
-            val variantPhase = liquidVariant * 0.73f
-            val centerPull = if (glassy) 0.42f else 0.0f
-
-            for (i in 0 until BLOB_COUNT) {
-                val fi = i.toFloat()
-                val angle = ((i.toFloat() / BLOB_COUNT) * (PI.toFloat() * 2f)) +
-                        time * (0.12f + fi * 0.018f) + variantPhase
-                val ripple = sin(time * (0.41f + fi * 0.03f) + fi * 1.7f + variantPhase)
-                val anchorX = when (i % 4) {
-                    0 -> w * 0.20f
-                    1 -> w * 0.80f
-                    2 -> w * 0.32f
-                    else -> w * 0.68f
-                }
-                val anchorY = when (i % 4) {
-                    0 -> h * 0.22f
-                    1 -> h * 0.32f
-                    2 -> h * 0.74f
-                    else -> h * 0.78f
-                }
-                val orbitX = cos(angle) * wanderX * (0.52f + abs(ripple) * 0.48f)
-                val orbitY = sin(angle * 0.86f + fi) * wanderY * (0.55f + (1f - abs(ripple)) * 0.42f)
-                positions[i * 2] = anchorX * (1f - centerPull) + (w * 0.5f) * centerPull + orbitX
-                positions[i * 2 + 1] = anchorY * (1f - centerPull) + (h * 0.5f) * centerPull + orbitY
-            }
-        }
-
-        private fun styledColor(color: Int, index: Int): Int {
-            val tuned = lerpColor(applyTuning(color), stylePaletteColor(index), if (liquidVariant == 0) 0.42f else 0.88f)
-            Color.colorToHSV(tuned, hsvCache)
-            when (liquidVariant) {
-                1 -> {
-                    hsvCache[0] = (hsvCache[0] + 18f + index * 5f) % 360f
-                    hsvCache[1] = (hsvCache[1] * 1.18f).coerceIn(0f, 1f)
-                    hsvCache[2] = (hsvCache[2] * 1.08f).coerceIn(0f, 1f)
-                }
-                2 -> {
-                    hsvCache[0] = (hsvCache[0] + index * 28f) % 360f
-                    hsvCache[1] = (hsvCache[1] * 1.28f).coerceIn(0f, 1f)
-                    hsvCache[2] = (hsvCache[2] * 1.15f).coerceIn(0f, 1f)
-                }
-                3 -> {
-                    hsvCache[0] = (hsvCache[0] + 115f + index * 22f) % 360f
-                    hsvCache[1] = 1f
-                    hsvCache[2] = (hsvCache[2] * 1.35f).coerceIn(0.35f, 1f)
-                }
-                4 -> {
-                    hsvCache[0] = (hsvCache[0] * 0.35f + 18f + index * 8f) % 360f
-                    hsvCache[1] = (hsvCache[1] * 1.35f).coerceIn(0.35f, 1f)
-                    hsvCache[2] = (hsvCache[2] * 0.95f).coerceIn(0.18f, 1f)
-                }
-                5 -> {
-                    hsvCache[0] = (175f + index * 12f + sin(time + index) * 16f) % 360f
-                    hsvCache[1] = (0.62f + hsvCache[1] * 0.35f).coerceIn(0f, 1f)
-                    hsvCache[2] = (hsvCache[2] * 1.18f).coerceIn(0.25f, 1f)
-                }
-                6 -> {
-                    hsvCache[1] = (hsvCache[1] * 0.55f).coerceIn(0f, 1f)
-                    hsvCache[2] = (hsvCache[2] * 0.72f).coerceIn(0.10f, 0.86f)
-                }
-                7 -> {
-                    hsvCache[1] = (hsvCache[1] * 0.38f).coerceIn(0f, 1f)
-                    hsvCache[2] = (hsvCache[2] * 1.28f).coerceIn(0.35f, 1f)
-                }
-            }
-            val satFloor = when (liquidVariant) {
-                1 -> 0.58f
-                2 -> 0.82f
-                3 -> 0.95f
-                4 -> 0.74f
-                5 -> 0.66f
-                6 -> 0.32f
-                7 -> 0.18f
-                else -> 0.52f
-            }
-            val valueFloor = when (liquidVariant) {
-                3 -> 0.58f
-                4 -> 0.34f
-                6 -> 0.22f
-                7 -> 0.56f
-                else -> 0.42f
-            }
-            hsvCache[1] = hsvCache[1].coerceAtLeast(satFloor).coerceIn(0f, 1f)
-            hsvCache[2] = hsvCache[2].coerceAtLeast(valueFloor).coerceIn(0f, 1f)
-            return Color.HSVToColor(Color.alpha(tuned), hsvCache)
-        }
-
-        private fun glassBackgroundColor(color: Int): Int {
-            val styled = lerpColor(styledColor(color, 0), styleBackgroundSeed(), 0.82f)
-            Color.colorToHSV(styled, hsvCache)
-            hsvCache[1] = hsvCache[1].coerceAtLeast(0.62f).coerceIn(0f, 1f)
-            hsvCache[2] = when (liquidVariant) {
-                3 -> (hsvCache[2] * 0.36f).coerceIn(0.07f, 0.30f)
-                6 -> (hsvCache[2] * 0.30f).coerceIn(0.05f, 0.24f)
-                7 -> (hsvCache[2] * 0.34f).coerceIn(0.08f, 0.30f)
-                else -> (hsvCache[2] * 0.34f).coerceIn(0.07f, 0.34f)
-            }
-            return Color.HSVToColor(255, hsvCache)
-        }
-
-        private fun drawAlbumGlassFast(canvas: Canvas, w: Float, h: Float, visualProgress: Float) {
-            updateBlobPositions(w, h, true)
-
-            val rawBg = lerpColor(
-                oldColors.getOrElse(0) { Color.DKGRAY },
-                targetColors.getOrElse(0) { Color.DKGRAY },
-                visualProgress
-            )
-            val rawBg2 = lerpColor(
-                oldColors.getOrElse(2) { rawBg },
-                targetColors.getOrElse(2) { rawBg },
-                visualProgress
-            )
-            val bgA = albumGlassBackground(rawBg, 0.36f)
-            val bgB = albumGlassBackground(rawBg2, 0.24f)
-            val bgC = albumGlassBackground(rawBg, 0.16f)
-            albumGlassBgPaint.shader = LinearGradient(
-                0f, 0f, w, h,
-                intArrayOf(bgA, bgB, bgC),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, h, albumGlassBgPaint)
-            albumGlassBgPaint.shader = null
-
-            val pulseBass = bassEnergy * userBeatPulse
-            val blobCount = activeBlobCount.coerceAtMost(5)
-            val baseRadius = min(w, h) * (0.22f + userSizeMult * 0.11f)
-            val alphaLift = (pulseBass * 22f + surgeProgress * 28f).toInt()
-            val finalAlpha = ((userBlobAlpha * 0.50f).toInt() + alphaLift).coerceIn(55, 170)
-
-            for (i in 0 until blobCount) {
-                if (isTouching) {
-                    val dx = (positions[i * 2] + blobOffsetX[i]) - touchX
-                    val dy = (positions[i * 2 + 1] + blobOffsetY[i]) - touchY
-                    val dist = hypot(dx, dy)
-                    val radius = w * 0.28f
-                    if (dist < radius) {
-                        val force = (radius - dist) / radius
-                        blobOffsetX[i] += dx * force * 0.10f
-                        blobOffsetY[i] += dy * force * 0.10f
-                    }
-                }
-                blobOffsetX[i] *= 0.94f
-                blobOffsetY[i] *= 0.94f
-
-                val rawOld = oldColors.getOrElse(i) { rawBg }
-                val rawNew = targetColors.getOrElse(i) { rawBg }
-                val color = albumGlassColor(lerpColor(rawOld, rawNew, visualProgress), i)
-                if (drawingColors.size > i) drawingColors[i] = color
-
-                paints[i].colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
-                paints[i].alpha = finalAlpha
-                paints[i].xfermode = blendModeXfermode
-
-                val drift = 0.78f + abs(sin(time * (0.35f + i * 0.03f) + i)) * 0.24f
-                val radius = baseRadius * drift
-                val blobX = positions[i * 2] + blobOffsetX[i]
-                val blobY = positions[i * 2 + 1] + blobOffsetY[i]
-                destRect.set(blobX - radius, blobY - radius, blobX + radius, blobY + radius)
-                canvas.drawBitmap(baseBlob, null, destRect, paints[i])
-            }
-
-            albumGlassScrimPaint.alpha = if (liquidVariant == 6) 82 else 54
-            canvas.drawRect(0f, 0f, w, h, albumGlassScrimPaint)
-        }
-
         private fun withAlpha(color: Int, alpha: Int): Int {
             return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
-        }
-
-        private fun ogDiffuseColor(rawColor: Int, index: Int): Int {
-            val tuned = applyTuning(rawColor)
-            Color.colorToHSV(tuned, hsvCache)
-            val hueShift = when (index % 7) {
-                0 -> 0f
-                1 -> 14f
-                2 -> -18f
-                3 -> 138f
-                4 -> -126f
-                5 -> 34f
-                else -> 176f
-            }
-            hsvCache[0] = (hsvCache[0] + hueShift + 360f) % 360f
-            val accent = index >= 3
-            hsvCache[1] = (hsvCache[1] * if (accent) 0.92f else 1.18f)
-                .coerceIn(if (accent) 0.30f else 0.34f, 0.94f)
-            hsvCache[2] = (hsvCache[2] * if (accent) 1.18f else 1.10f)
-                .coerceIn(if (accent) 0.28f else 0.24f, 0.96f)
-            return Color.HSVToColor(Color.alpha(tuned), hsvCache)
-        }
-
-        private fun ogDiffuseBackground(rawColor: Int, darken: Float): Int {
-            val color = ogDiffuseColor(rawColor, 0)
-            Color.colorToHSV(color, hsvCache)
-            hsvCache[1] = (hsvCache[1] * 0.82f).coerceIn(0.18f, 0.72f)
-            hsvCache[2] = (hsvCache[2] * darken).coerceIn(0.16f, 0.62f)
-            return Color.HSVToColor(255, hsvCache)
-        }
-
-        private fun drawOgEllipse(
-            canvas: Canvas,
-            cx: Float,
-            cy: Float,
-            rx: Float,
-            ry: Float,
-            color: Int,
-            alpha: Int,
-            falloff: Float = 0.50f
-        ) {
-            val radius = rx.coerceAtLeast(1f)
-            ogOverlayPaint.alpha = 255
-            ogOverlayPaint.shader = RadialGradient(
-                cx,
-                cy,
-                radius,
-                intArrayOf(
-                    withAlpha(color, alpha),
-                    withAlpha(color, (alpha * 0.42f).toInt()),
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, falloff.coerceIn(0.28f, 0.72f), 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.save()
-            canvas.scale(1f, ry / radius, cx, cy)
-            canvas.drawCircle(cx, cy, radius, ogOverlayPaint)
-            canvas.restore()
-            ogOverlayPaint.shader = null
-        }
-
-        private fun ensureOgBackdropBitmap(art: Bitmap?): Bitmap? {
-            if (art == null || art.isRecycled) return null
-            val cached = ogBackdropBitmap
-            if (ogBackdropSource === art && cached != null && !cached.isRecycled) return cached
-
-            try {
-                ogBackdropBitmap?.recycle()
-                val tiny = Bitmap.createScaledBitmap(art, 8, 8, true)
-                ogBackdropBitmap = Bitmap.createScaledBitmap(tiny, 72, 72, true)
-                if (tiny != ogBackdropBitmap && !tiny.isRecycled) tiny.recycle()
-                ogBackdropSource = art
-            } catch (_: Exception) {
-                ogBackdropBitmap = null
-                ogBackdropSource = null
-            }
-            return ogBackdropBitmap
-        }
-
-        /**
-         * Builds the soft, blurred album-art colour field that the original Diffuse feeds into its
-         * noise warp. The GL app ran an 8-pass Kawase blur down to a 192px buffer; we emulate the
-         * same "structure-preserving heavy blur" with a mip-style down/up scale chain.
-         */
-        private fun buildOgField(art: Bitmap): Bitmap? {
-            return DiffuseFieldBuilder.buildField(art, ogFieldPx)
-        }
-
-        /**
-         * One Kawase up-sample pass: scale to [size] and composite four half-alpha diagonal taps,
-         * matching `reSample()` in the original `kawaseBlur.frag` (4 taps at +/- (d+0.5)/res).
-         */
-        private fun kawaseUpPass(src: Bitmap, size: Int): Bitmap {
-            val out = Bitmap.createBitmap(size, size, Bitmap.Config.RGBA_F16)
-            val c = Canvas(out)
-            val p = Paint().apply {
-                isAntiAlias = true
-                isFilterBitmap = true
-                isDither = true
-            }
-            val dst = android.graphics.RectF(0f, 0f, size.toFloat(), size.toFloat())
-            // Every tap must cover the entire destination. Translated drawBitmap rectangles left
-            // hard alpha steps at their bounds; the domain warp stretched those into diagonal bars.
-            // CLAMP extends the edge texels just like the original GPU blur's texture sampler.
-            val tapShader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            p.shader = tapShader
-            val tapMatrix = android.graphics.Matrix()
-            val tapScale = size.toFloat() / src.width.toFloat()
-            // Offset of one source texel, expressed in destination pixels (the shader's (d+0.5)/res).
-            val d = (size.toFloat() / src.width.toFloat()) * 1.5f
-            val offsets = arrayOf(
-                floatArrayOf(-d, -d), floatArrayOf(d, -d),
-                floatArrayOf(-d, d), floatArrayOf(d, d)
-            )
-            // Incremental average: tap n is composited at alpha 1/(n+1), so after all four taps each
-            // has contributed exactly 1/4 — the equal-weight 4-tap of the original reSample().
-            for ((i, o) in offsets.withIndex()) {
-                val share = 1f / (i + 1).toFloat()
-                p.alpha = (share * 255f).toInt().coerceIn(0, 255)
-                tapMatrix.setScale(tapScale, tapScale)
-                tapMatrix.postTranslate(o[0], o[1])
-                tapShader.setLocalMatrix(tapMatrix)
-                c.drawRect(dst, p)
-            }
-            return out
-        }
-
-        /** Brightness offset from the original kawaseBlur.frag, so dark art still reads as a wash. */
-        private fun applyOgFieldLift(field: Bitmap) {
-            val c = Canvas(field)
-            val p = Paint().apply {
-                color = Color.WHITE
-                alpha = 18
-                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
-            }
-            c.drawRect(0f, 0f, field.width.toFloat(), field.height.toFloat(), p)
         }
 
         /**
@@ -2194,424 +1491,6 @@ class DiffuseWallpaperService : WallpaperService() {
             )
         }
 
-        private fun drawOgDiffuse(canvas: Canvas, w: Float, h: Float, visualProgress: Float) {
-            val rawBg = lerpColor(
-                oldColors.getOrElse(0) { Color.DKGRAY },
-                targetColors.getOrElse(0) { Color.DKGRAY },
-                visualProgress
-            )
-            val rawBg2 = lerpColor(
-                oldColors.getOrElse(1) { rawBg },
-                targetColors.getOrElse(1) { rawBg },
-                visualProgress
-            )
-            val rawBg3 = lerpColor(
-                oldColors.getOrElse(3) { rawBg2 },
-                targetColors.getOrElse(3) { rawBg2 },
-                visualProgress
-            )
-
-            val backdrop = ensureOgBackdropBitmap(MusicListenerService.currentAlbumArt)
-            val primary = ogDiffuseColor(rawBg, 0)
-            val light = ogDiffuseColor(rawBg2, 1)
-            val deep = ogDiffuseColor(rawBg3, 2)
-            val counter = ogDiffuseColor(rawBg, 3)
-            val secondCounter = ogDiffuseColor(rawBg2, 4)
-            val glow = ogDiffuseColor(targetColors.getOrElse(4) { rawBg3 }, 5)
-
-            ogOverlayPaint.shader = LinearGradient(
-                0f, 0f, w, h,
-                intArrayOf(
-                    ogDiffuseBackground(rawBg, 0.82f),
-                    ogDiffuseBackground(rawBg2, 0.66f),
-                    ogDiffuseBackground(rawBg3, 0.78f)
-                ),
-                floatArrayOf(0f, 0.54f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, h, ogOverlayPaint)
-            ogOverlayPaint.shader = null
-
-            if (backdrop != null) {
-                ogBackdropPaint.alpha = 58
-                destRect.set(0f, 0f, w, h)
-                canvas.drawBitmap(backdrop, null, destRect, ogBackdropPaint)
-            }
-
-            ogOverlayPaint.shader = LinearGradient(
-                0f, h * 0.08f, w, h,
-                intArrayOf(withAlpha(light, 70), Color.TRANSPARENT, withAlpha(counter, 78)),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, h, ogOverlayPaint)
-            ogOverlayPaint.shader = null
-
-            val pulseBass = bassEnergy * userBeatPulse
-            val alphaBoost = (pulseBass * 18f + surgeProgress * 24f).toInt()
-            val baseAlpha = ((userBlobAlpha * 0.44f).toInt() + alphaBoost).coerceIn(72, 158)
-            val p = time * 0.12f
-
-            drawOgEllipse(canvas, w * (0.18f + sin(p) * 0.035f), h * (0.06f + cos(p * 0.8f) * 0.020f), w * 0.84f, h * 0.42f, light, baseAlpha + 18, 0.44f)
-            drawOgEllipse(canvas, w * (0.88f + cos(p * 0.9f) * 0.030f), h * (0.18f + sin(p * 0.7f) * 0.030f), w * 0.72f, h * 0.54f, primary, baseAlpha + 8, 0.50f)
-            drawOgEllipse(canvas, w * (0.20f + cos(p * 1.2f) * 0.035f), h * (0.56f + sin(p * 0.9f) * 0.028f), w * 0.86f, h * 0.62f, deep, baseAlpha + 34, 0.48f)
-            drawOgEllipse(canvas, w * (0.94f + sin(p * 0.7f) * 0.020f), h * (0.76f + cos(p * 1.1f) * 0.026f), w * 0.78f, h * 0.52f, counter, baseAlpha - 6, 0.54f)
-            drawOgEllipse(canvas, w * (0.46f + sin(p * 0.6f) * 0.030f), h * (1.06f + cos(p * 0.8f) * 0.018f), w * 0.96f, h * 0.48f, secondCounter, baseAlpha - 10, 0.58f)
-            drawOgEllipse(canvas, w * (0.54f + cos(p * 1.4f) * 0.025f), h * (0.36f + sin(p * 1.0f) * 0.030f), w * 0.58f, h * 0.34f, glow, baseAlpha - 18, 0.42f)
-
-            ogScrimPaint.alpha = if (isLightMode) 0 else 18
-            canvas.drawRect(0f, 0f, w, h, ogScrimPaint)
-        }
-
-        private fun drawOgRibbon(
-            canvas: Canvas,
-            w: Float,
-            h: Float,
-            yNorm: Float,
-            color: Int,
-            alpha: Int,
-            phase: Float,
-            thickness: Float
-        ) {
-            val y = h * yNorm
-            ogOverlayPaint.style = Paint.Style.STROKE
-            ogOverlayPaint.strokeCap = Paint.Cap.ROUND
-            ogOverlayPaint.strokeJoin = Paint.Join.ROUND
-            ogOverlayPaint.strokeWidth = thickness
-            ogOverlayPaint.alpha = 255
-            ogOverlayPaint.shader = LinearGradient(
-                0f, y - thickness,
-                w, y + thickness,
-                intArrayOf(Color.TRANSPARENT, withAlpha(color, alpha), withAlpha(color, (alpha * 0.62f).toInt()), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.28f, 0.70f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            glassPath.reset()
-            glassPath.moveTo(-w * 0.24f, y + sin(phase) * h * 0.055f)
-            glassPath.cubicTo(
-                w * 0.08f,
-                y - h * (0.09f + sin(phase * 0.7f) * 0.026f),
-                w * 0.34f,
-                y + h * (0.13f + cos(phase * 0.9f) * 0.030f),
-                w * 0.58f,
-                y + sin(phase + 1.1f) * h * 0.070f
-            )
-            glassPath.cubicTo(
-                w * 0.78f,
-                y - h * (0.15f + cos(phase * 0.8f) * 0.026f),
-                w * 1.02f,
-                y + h * (0.10f + sin(phase * 1.1f) * 0.024f),
-                w * 1.24f,
-                y + cos(phase) * h * 0.045f
-            )
-            canvas.drawPath(glassPath, ogOverlayPaint)
-
-            ogOverlayPaint.shader = null
-            ogOverlayPaint.style = Paint.Style.FILL
-            ogOverlayPaint.strokeWidth = 1f
-            ogOverlayPaint.alpha = 255
-        }
-
-        private fun drawOgFluidDiffuse(canvas: Canvas, w: Float, h: Float, visualProgress: Float) {
-            val rawBg = lerpColor(
-                oldColors.getOrElse(0) { Color.DKGRAY },
-                targetColors.getOrElse(0) { Color.DKGRAY },
-                visualProgress
-            )
-            val rawBg2 = lerpColor(
-                oldColors.getOrElse(1) { rawBg },
-                targetColors.getOrElse(1) { rawBg },
-                visualProgress
-            )
-            val rawBg3 = lerpColor(
-                oldColors.getOrElse(3) { rawBg2 },
-                targetColors.getOrElse(3) { rawBg2 },
-                visualProgress
-            )
-
-            val backdrop = ensureOgBackdropBitmap(MusicListenerService.currentAlbumArt)
-            val primary = ogDiffuseColor(rawBg, 0)
-            val light = ogDiffuseColor(rawBg2, 1)
-            val deep = ogDiffuseColor(rawBg3, 2)
-            val counter = ogDiffuseColor(rawBg, 3)
-            val secondCounter = ogDiffuseColor(rawBg2, 4)
-            val glow = ogDiffuseColor(targetColors.getOrElse(4) { rawBg3 }, 5)
-
-            ogOverlayPaint.shader = LinearGradient(
-                0f, 0f, w * 0.8f, h,
-                intArrayOf(
-                    ogDiffuseBackground(rawBg, 0.70f),
-                    ogDiffuseBackground(rawBg2, 0.56f),
-                    ogDiffuseBackground(rawBg3, 0.72f)
-                ),
-                floatArrayOf(0f, 0.50f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, h, ogOverlayPaint)
-            ogOverlayPaint.shader = null
-
-            if (backdrop != null) {
-                ogBackdropPaint.alpha = 42
-                destRect.set(0f, 0f, w, h)
-                canvas.drawBitmap(backdrop, null, destRect, ogBackdropPaint)
-            }
-
-            val pulseBass = bassEnergy * userBeatPulse
-            val alphaBoost = (pulseBass * 16f + surgeProgress * 22f).toInt()
-            val baseAlpha = ((userBlobAlpha * 0.38f).toInt() + alphaBoost).coerceIn(62, 138)
-            val p = time * (0.20f + userWander * 0.035f)
-
-            drawOgEllipse(canvas, w * (0.10f + sin(p * 0.55f) * 0.035f), h * 0.10f, w * 0.76f, h * 0.40f, light, baseAlpha + 10, 0.42f)
-            drawOgEllipse(canvas, w * (1.02f + cos(p * 0.50f) * 0.025f), h * 0.28f, w * 0.66f, h * 0.48f, primary, baseAlpha + 2, 0.46f)
-            drawOgEllipse(canvas, w * (0.18f + cos(p * 0.68f) * 0.028f), h * 0.78f, w * 0.84f, h * 0.48f, secondCounter, baseAlpha - 10, 0.54f)
-
-            drawOgRibbon(canvas, w, h, 0.18f, light, baseAlpha + 36, p + 0.2f, h * 0.24f)
-            drawOgRibbon(canvas, w, h, 0.36f, counter, baseAlpha + 18, p + 1.6f, h * 0.30f)
-            drawOgRibbon(canvas, w, h, 0.56f, deep, baseAlpha + 44, p + 3.0f, h * 0.34f)
-            drawOgRibbon(canvas, w, h, 0.75f, primary, baseAlpha + 28, p + 4.4f, h * 0.28f)
-            drawOgRibbon(canvas, w, h, 0.92f, glow, baseAlpha + 6, p + 5.7f, h * 0.24f)
-
-            ogOverlayPaint.shader = LinearGradient(
-                w * 0.10f, 0f,
-                w * 0.92f, h,
-                intArrayOf(withAlpha(Color.WHITE, 20), Color.TRANSPARENT, withAlpha(Color.WHITE, 14)),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, h, ogOverlayPaint)
-            ogOverlayPaint.shader = null
-
-            ogScrimPaint.alpha = if (isLightMode) 0 else 16
-            canvas.drawRect(0f, 0f, w, h, ogScrimPaint)
-        }
-
-        private fun drawAlbumGlassAccents(canvas: Canvas, w: Float, h: Float, visualProgress: Float, pulseBass: Float) {
-            val accent = albumGlassColor(
-                lerpColor(
-                    oldColors.getOrElse(1) { Color.WHITE },
-                    targetColors.getOrElse(1) { Color.WHITE },
-                    visualProgress
-                ),
-                1
-            )
-            glassEdgePaint.color = accent
-            glassEdgePaint.alpha = (46 + pulseBass * 18f).toInt().coerceIn(35, 92)
-            glassEdgePaint.strokeWidth = (w * 0.0042f).coerceIn(2.5f, 7f)
-            glassEdgePaint.strokeCap = Paint.Cap.ROUND
-
-            for (i in 0 until 3) {
-                val y = h * (0.20f + i * 0.25f) + sin(time * 0.35f + i) * h * 0.035f
-                glassPath.reset()
-                glassPath.moveTo(-w * 0.08f, y)
-                glassPath.cubicTo(w * 0.24f, y - h * 0.07f, w * 0.62f, y + h * 0.08f, w * 1.08f, y - h * 0.025f)
-                canvas.drawPath(glassPath, glassEdgePaint)
-            }
-
-            glassSheenPaint.color = Color.WHITE
-            glassSheenPaint.alpha = (34 * userGlassSheen).toInt().coerceIn(14, 56)
-            glassSheenPaint.strokeWidth = (w * 0.006f).coerceIn(4f, 10f)
-            val y = h * (0.58f + sin(time * 0.22f) * 0.06f)
-            glassPath2.reset()
-            glassPath2.moveTo(w * 1.05f, y)
-            glassPath2.cubicTo(w * 0.76f, y + h * 0.08f, w * 0.32f, y - h * 0.07f, -w * 0.05f, y + h * 0.03f)
-            canvas.drawPath(glassPath2, glassSheenPaint)
-        }
-
-        // Mesh-based glass renderer: album-color blobs are drawn once offscreen, then refracted.
-        private fun drawLiquidMesh(canvas: Canvas, w: Float, h: Float, visualProgress: Float) {
-            val mCanvas = meshCanvas ?: return
-            val mBitmap = meshBitmap ?: return
-
-            updateBlobPositions(w, h, true)
-            mCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-
-            val pulseBass = bassEnergy * userBeatPulse
-            val baseRadius = hypot(w.toDouble(), h.toDouble()).toFloat() *
-                    (0.10f + userSizeMult * 0.070f + userGlassDepth * 0.024f)
-            val alphaLift = (pulseBass * 28f + surgeProgress * 40f).toInt()
-            val finalAlpha = ((userBlobAlpha * 0.68f).toInt() + alphaLift).coerceIn(70, 210)
-
-            for (i in 0 until activeBlobCount) {
-                if (isTouching) {
-                    val dx = (positions[i * 2] + blobOffsetX[i]) - touchX
-                    val dy = (positions[i * 2 + 1] + blobOffsetY[i]) - touchY
-                    val dist = hypot(dx, dy)
-                    val radius = w * 0.36f
-                    if (dist < radius) {
-                        val force = (radius - dist) / radius
-                        blobOffsetX[i] += dx * force * 0.13f
-                        blobOffsetY[i] += dy * force * 0.13f
-                    }
-                }
-                blobOffsetX[i] *= 0.94f
-                blobOffsetY[i] *= 0.94f
-
-                val blobX = positions[i * 2] + blobOffsetX[i]
-                val blobY = positions[i * 2 + 1] + blobOffsetY[i]
-                val rawOld = oldColors.getOrElse(i) { Color.GRAY }
-                val rawNew = targetColors.getOrElse(i) { Color.GRAY }
-                val blendedBlob = styledColor(lerpColor(rawOld, rawNew, visualProgress), i)
-                if (drawingColors.size > i) drawingColors[i] = blendedBlob
-
-                paints[i].colorFilter = PorterDuffColorFilter(blendedBlob, PorterDuff.Mode.SRC_IN)
-                paints[i].alpha = finalAlpha
-                paints[i].xfermode = when (liquidVariant) {
-                    4, 6 -> null
-                    else -> blendModeXfermode
-                }
-
-                val radiusDrift = 0.86f + abs(sin(time * (0.32f + i * 0.02f) + i)) * 0.34f
-                val radius = baseRadius * radiusDrift + pulseBass * 34f
-                destRect.set(blobX - radius, blobY - radius, blobX + radius, blobY + radius)
-                mCanvas.drawBitmap(baseBlob, null, destRect, paints[i])
-            }
-
-            var index = 0
-            val warp = (10f + userGlassWarp * 24f + pulseBass * 5f).coerceAtMost(58f)
-            for (y in 0..MESH_ROWS) {
-                for (x in 0..MESH_COLS) {
-                    val ox = origVerts[index * 2]
-                    val oy = origVerts[index * 2 + 1]
-                    var dx = 0f
-                    var dy = 0f
-
-                    for (i in 0 until activeBlobCount) {
-                        val bx = positions[i * 2]
-                        val by = positions[i * 2 + 1]
-                        val vx = ox - bx
-                        val vy = oy - by
-                        val distSq = vx * vx + vy * vy
-                        val influence = (1.0f / (distSq * 0.000012f + 1f)).pow(2f)
-                        dx += sin(time * 1.6f + i * 0.9f + oy * 0.004f) * warp * influence
-                        dy += cos(time * 1.45f + i * 1.1f + ox * 0.003f) * warp * influence
-                    }
-
-                    dx += sin(time * 0.9f + oy * 0.009f + liquidVariant) * userGlassWarp * 4f
-                    dy += cos(time * 0.8f + ox * 0.007f + liquidVariant) * userGlassWarp * 4f
-                    verts[index * 2] = ox + dx
-                    verts[index * 2 + 1] = oy + dy
-                    index++
-                }
-            }
-
-            canvas.drawBitmapMesh(mBitmap, MESH_COLS, MESH_ROWS, verts, 0, null, 0, meshPaint)
-
-            highlightPaint.strokeWidth = (1.4f + userGlassSheen * 1.6f).coerceAtMost(4f)
-            highlightPaint.alpha = ((28 + pulseBass * 18 + surgeProgress * 46) * userGlassSheen).toInt().coerceIn(0, 120)
-            canvas.drawBitmapMesh(mBitmap, MESH_COLS, MESH_ROWS, verts, 0, null, 0, highlightPaint)
-            drawGlassAccents(canvas, w, h, pulseBass)
-        }
-
-        private fun drawGlassAccents(canvas: Canvas, w: Float, h: Float, pulseBass: Float) {
-            glassFillPaint.shader = null
-            glassFillPaint.color = styleBackgroundSeed()
-            glassFillPaint.alpha = when (liquidVariant) {
-                3 -> 118
-                6 -> 132
-                else -> 92
-            }
-            canvas.drawRect(0f, 0f, w, h, glassFillPaint)
-
-            val glowAlpha = ((22 + pulseBass * 10f) * userGlassSheen).toInt().coerceIn(0, 58)
-            glassFillPaint.shader = RadialGradient(
-                w * (0.42f + sin(time * 0.18f) * 0.08f),
-                h * (0.34f + cos(time * 0.16f) * 0.08f),
-                hypot(w.toDouble(), h.toDouble()).toFloat() * 0.62f,
-                intArrayOf(Color.argb(glowAlpha, 255, 255, 255), Color.TRANSPARENT),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, h, glassFillPaint)
-            glassFillPaint.shader = null
-
-            val sheenAlpha = ((38 + pulseBass * 22 + surgeProgress * 90) * userGlassSheen).toInt().coerceIn(0, 170)
-            glassSheenPaint.alpha = sheenAlpha
-            glassSheenPaint.strokeWidth = (w * 0.010f).coerceIn(5f, 18f)
-            glassSheenPaint.shader = LinearGradient(
-                0f, 0f, w, h,
-                intArrayOf(Color.TRANSPARENT, Color.argb(150, 255, 255, 255), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.52f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            val y1 = h * (0.22f + sin(time * 0.22f + liquidVariant) * 0.08f)
-            glassPath.reset()
-            glassPath.moveTo(-w * 0.12f, y1)
-            glassPath.cubicTo(w * 0.20f, y1 - h * 0.16f, w * 0.56f, y1 + h * 0.18f, w * 1.12f, y1 - h * 0.04f)
-            canvas.drawPath(glassPath, glassSheenPaint)
-
-            glassSheenPaint.strokeWidth *= 0.46f
-            glassSheenPaint.alpha = (sheenAlpha * 0.72f).toInt()
-            val y2 = h * (0.64f + cos(time * 0.18f + liquidVariant) * 0.10f)
-            glassPath2.reset()
-            glassPath2.moveTo(w * 1.08f, y2)
-            glassPath2.cubicTo(w * 0.78f, y2 + h * 0.12f, w * 0.35f, y2 - h * 0.15f, -w * 0.08f, y2 + h * 0.03f)
-            canvas.drawPath(glassPath2, glassSheenPaint)
-            glassSheenPaint.shader = null
-
-            glassEdgePaint.color = Color.WHITE
-            glassEdgePaint.alpha = (18 + userGlassSheen * 42f).toInt().coerceIn(18, 72)
-            glassEdgePaint.strokeWidth = (w * 0.0035f).coerceIn(2f, 7f)
-            for (i in 0 until activeBlobCount step 2) {
-                val bx = positions[i * 2] + blobOffsetX[i]
-                val by = positions[i * 2 + 1] + blobOffsetY[i]
-                val r = w * (0.10f + (i % 3) * 0.025f) * userGlassDepth
-                destRect.set(bx - r, by - r * 0.55f, bx + r, by + r * 0.55f)
-                canvas.drawArc(destRect, 205f + i * 18f + time * 12f, 82f, false, glassEdgePaint)
-            }
-
-            if (liquidVariant == 5 || liquidVariant == 2 || liquidVariant == 7) {
-                glassEdgePaint.alpha = (26 + userGlassSheen * 64f).toInt().coerceIn(26, 98)
-                glassEdgePaint.strokeWidth = (w * 0.0026f).coerceIn(1.5f, 5f)
-                for (i in 0 until 5) {
-                    val y = h * (0.18f + i * 0.15f) + sin(time * 0.55f + i) * h * 0.018f
-                    glassPath.reset()
-                    glassPath.moveTo(-w * 0.05f, y)
-                    glassPath.cubicTo(w * 0.25f, y + sin(time + i) * 44f, w * 0.68f, y - cos(time + i) * 38f, w * 1.05f, y)
-                    canvas.drawPath(glassPath, glassEdgePaint)
-                }
-            }
-
-            val grainAlpha = (userGrainOpacity * 20f).toInt().coerceIn(0, 28)
-            if (grainAlpha > 0) {
-                glassFillPaint.color = Color.WHITE
-                glassFillPaint.alpha = grainAlpha
-                for (i in 0 until 36) {
-                    val x = ((i * 97f + time * 17f) % w)
-                    val y = ((i * 181f + time * 11f) % h)
-                    val r = 0.45f + (i % 4) * 0.18f
-                    canvas.drawCircle(x, y, r, glassFillPaint)
-                }
-            }
-        }
-
-        private fun drawDustParticles(canvas: Canvas, w: Float, h: Float) {
-            if (!isDustEnabled || userDustOpacity <= 5) return
-
-            val trebleBoost = min(trebleEnergy * 5f, 10f)
-            var pAlpha = (partAlpha[0].toInt() + (trebleEnergy * 100).toInt()).coerceAtMost(255)
-            pAlpha = (pAlpha * (userDustOpacity / 255f)).toInt()
-
-            particlePaint.alpha = pAlpha
-            val pSize = (0.07f + (trebleEnergy * 0.2f)) * userDustSize
-            particlePaint.strokeWidth = pSize * (w / 100f)
-
-            var pointCount = 0
-            val dustCount = userDustCount.coerceAtMost(MAX_PARTICLES)
-            for (i in 0 until dustCount) {
-                partY[i] -= (partSpeed[i] + trebleBoost)
-                if (partY[i] < 0) {
-                    partY[i] = h
-                    partX[i] = (Math.random() * w).toFloat()
-                }
-                particlePoints[pointCount * 2] = partX[i]
-                particlePoints[pointCount * 2 + 1] = partY[i]
-                pointCount++
-            }
-            canvas.drawPoints(particlePoints, 0, pointCount * 2, particlePaint)
-        }
-
         /**
          * Field-wide film grain batched into a single drawPoints GPU call (instead of 36 drawCircle
          * calls per frame) to keep Skia command submission lean while preserving the exact look.
@@ -2700,122 +1579,6 @@ class DiffuseWallpaperService : WallpaperService() {
             vignettePaint.shader = null
         }
 
-        private fun drawFluidEffect(canvas: Canvas, w: Float, h: Float) {
-            if (!isRainEnabled || userRainCount <= 0 || fluidEffectName == "None") return
-
-            rainPaint.style = Paint.Style.FILL
-            rainPaint.strokeCap = Paint.Cap.ROUND
-            val count = userRainCount.coerceAtMost(MAX_RAIN)
-            for (i in 0 until count) {
-                val size = rainSize[i] * userRainSizeMult
-                val rawAlpha = (rainAlpha[i] * (userRainOpacity / 255f)).toInt().coerceIn(0, 255)
-                val albumColor = targetColors.getOrElse(i % 5) { rainColor[i] }
-                rainPaint.color = if (isGlassRenderMode()) albumGlassColor(albumColor, i) else rainColor[i]
-
-                when (fluidEffectName) {
-                    "Bubbles" -> {
-                        rainY[i] -= rainSpeed[i] * userRainSpeedMult * 0.42f
-                        rainX[i] += sin(time * 0.9f + i) * 0.9f
-                        if (rainY[i] < -size * 3f) {
-                            resetRainDrop(i, false)
-                            rainY[i] = h + (Math.random() * h * 0.25f).toFloat()
-                            rainX[i] = (Math.random() * w).toFloat()
-                        }
-                        rainPaint.style = Paint.Style.STROKE
-                        rainPaint.strokeWidth = (size * 0.42f).coerceAtLeast(1.4f)
-                        rainPaint.alpha = (rawAlpha * 0.56f).toInt()
-                        canvas.drawCircle(rainX[i] % w, rainY[i], size * 1.9f, rainPaint)
-                        rainPaint.style = Paint.Style.FILL
-                    }
-                    "Liquid Trails" -> {
-                        rainY[i] += rainSpeed[i] * userRainSpeedMult * 0.72f
-                        rainX[i] += sin(time * 0.4f + i) * 1.4f
-                        if (rainY[i] > h + size * 10f) {
-                            resetRainDrop(i, false)
-                            rainX[i] = (Math.random() * w).toFloat()
-                        }
-                        rainPaint.style = Paint.Style.STROKE
-                        rainPaint.strokeWidth = (size * 0.65f).coerceAtLeast(1.2f)
-                        rainPaint.alpha = (rawAlpha * 0.62f).toInt()
-                        val x = rainX[i] % w
-                        val y = rainY[i]
-                        canvas.drawLine(x, y - size * 7f, x + sin(time + i) * size * 2f, y + size * 7f, rainPaint)
-                        rainPaint.style = Paint.Style.FILL
-                    }
-                    "Caustic Sparks" -> {
-                        rainY[i] += rainSpeed[i] * userRainSpeedMult * 0.36f
-                        rainX[i] += cos(time * 0.7f + i) * 1.2f
-                        if (rainY[i] > h) {
-                            resetRainDrop(i, false)
-                            rainX[i] = (Math.random() * w).toFloat()
-                        }
-                        rainPaint.style = Paint.Style.STROKE
-                        rainPaint.strokeWidth = (size * 0.28f).coerceAtLeast(1f)
-                        rainPaint.alpha = (rawAlpha * 0.72f).toInt()
-                        val x = rainX[i] % w
-                        val y = rainY[i]
-                        destRect.set(x - size * 2f, y - size, x + size * 2f, y + size)
-                        canvas.drawArc(destRect, (time * 40f + i * 19f) % 360f, 80f, false, rainPaint)
-                        rainPaint.style = Paint.Style.FILL
-                    }
-                    "Mist" -> {
-                        rainY[i] -= rainSpeed[i] * userRainSpeedMult * 0.18f
-                        rainX[i] += sin(time * 0.28f + i * 0.4f) * 0.65f
-                        if (rainY[i] < -size * 6f) {
-                            resetRainDrop(i, false)
-                            rainY[i] = h + (Math.random() * h * 0.35f).toFloat()
-                            rainX[i] = (Math.random() * w).toFloat()
-                        }
-                        rainPaint.alpha = (rawAlpha * 0.26f).toInt()
-                        canvas.drawCircle(rainX[i] % w, rainY[i], size * 3.4f, rainPaint)
-                    }
-                    else -> {
-                        rainY[i] += rainSpeed[i] * userRainSpeedMult
-                        if (rainY[i] > h) {
-                            resetRainDrop(i, false)
-                            rainX[i] = (Math.random() * w).toFloat()
-                        }
-                        val rcx = rainX[i] % w
-                        val rcy = rainY[i]
-                        rainPaint.alpha = rawAlpha
-                        canvas.drawCircle(rcx, rcy, size, rainPaint)
-                        rainPaint.alpha = (rainPaint.alpha * 0.5f).toInt()
-                        canvas.drawCircle(rcx - size * 0.3f, rcy - size * 0.3f, size * 0.25f, rainPaint)
-                    }
-                }
-            }
-            rainPaint.style = Paint.Style.FILL
-        }
-
-        private fun drawAtmosphere(canvas: Canvas, w: Float, h: Float) {
-            drawDustParticles(canvas, w, h)
-            drawFluidEffect(canvas, w, h)
-            drawVignetteLayer(canvas)
-        }
-
-        private fun drawClassicBlobs(canvas: Canvas, w: Float, h: Float, visualProgress: Float) {
-            updateBlobPositions(w, h, false)
-            val radius = hypot(w.toDouble(), h.toDouble()).toFloat() * 0.5f * userSizeMult
-
-            for (i in 0 until activeBlobCount) {
-                val blobX = positions[i * 2]
-                val blobY = positions[i * 2 + 1]
-
-                val rawOld = oldColors.getOrElse(i) { Color.GRAY }
-                val rawNew = targetColors.getOrElse(i) { Color.GRAY }
-
-                val blendedBlob = lerpColor(applyTuning(rawOld), applyTuning(rawNew), visualProgress)
-                if (drawingColors.size > i) drawingColors[i] = blendedBlob
-
-                paints[i].colorFilter = PorterDuffColorFilter(blendedBlob, PorterDuff.Mode.SRC_IN)
-                paints[i].alpha = userBlobAlpha
-                paints[i].xfermode = null // simple SRC_OVER blending
-
-                destRect.set(blobX - radius, blobY - radius, blobX + radius, blobY + radius)
-                canvas.drawBitmap(baseBlob, null, destRect, paints[i])
-            }
-        }
-
         private fun draw() {
             val holder = surfaceHolder
             var canvas: Canvas? = null
@@ -2842,7 +1605,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 val newColorsFromListener = PaletteHistoryStore.pinnedSnapshot?.colors
                     ?: MusicListenerService.currentColors
                 if (newColorsFromListener !== targetColors && newColorsFromListener != targetColors) {
-                    oldColors = drawingColors.toList() // Snapshot exactly what we see
+                    oldColors = targetColors
                     targetColors = newColorsFromListener
                     fadeProgress = 0.0f
                 }

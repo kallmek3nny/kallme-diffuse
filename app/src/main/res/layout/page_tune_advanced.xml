@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/groupAdvancedFluid"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="6dp"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <View style="@style/GlassDivider" />
+
+    <include android:id="@+id/rowFluidDetail" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidPersistence" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidFrequency" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidDirection" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidFlow" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidOffsetX" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidOffsetY" layout="@layout/item_slider" />
+    <include android:id="@+id/rowFluidIdleSpeed" layout="@layout/item_slider" />
+</LinearLayout>

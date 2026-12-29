@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pageOverlays"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Home-screen widget" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <TextView
+            style="@style/CardCaption"
+            android:text="Matching Liquid Glass Now Playing widget with live BPM badge, playback controls, and a 1-tap style switcher." />
+
+        <Button
+            android:id="@+id/btnPinWidget"
+            style="@style/CardButton"
+            android:layout_marginTop="8dp"
+            android:text="Add Liquid Glass widget to home screen" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Desk stand &amp; screensaver" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <TextView
+            style="@style/CardCaption"
+            android:text="Ambient OLED clock, live shader backdrop, and Liquid Glass music controls while docked or charging." />
+
+        <Button
+            android:id="@+id/btnLaunchDeskMode"
+            style="@style/CardButton"
+            android:layout_marginTop="8dp"
+            android:text="Launch Desk Stand" />
+
+        <Button
+            android:id="@+id/btnDreamSettings"
+            style="@style/CardButton"
+            android:layout_marginTop="8dp"
+            android:text="Set as charging Screen Saver" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Center artwork" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <include
+            android:id="@+id/rowCenterArt"
+            layout="@layout/item_switch" />
+
+        <LinearLayout
+            android:id="@+id/groupCenterArt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <View style="@style/GlassDivider" />
+
+            <include
+                android:id="@+id/rowCenterSize"
+                layout="@layout/item_slider" />
+
+            <include
+                android:id="@+id/rowCenterBlur"
+                layout="@layout/item_slider" />
+
+            <include
+                android:id="@+id/rowCenterOpacity"
+                layout="@layout/item_slider" />
+        </LinearLayout>
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Now-playing overlay" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <include
+            android:id="@+id/rowWidget"
+            layout="@layout/item_switch" />
+
+        <LinearLayout
+            android:id="@+id/groupWidget"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <View style="@style/GlassDivider" />
+
+            <include
+                android:id="@+id/rowWidgetScale"
+                layout="@layout/item_slider" />
+
+            <include
+                android:id="@+id/rowPosX"
+                layout="@layout/item_slider" />
+
+            <include
+                android:id="@+id/rowPosY"
+                layout="@layout/item_slider" />
+        </LinearLayout>
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
+        android:text="Music sources" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+
+        <TextView
+            style="@style/CardCaption"
+            android:text="Choose which apps Diffuse reacts to. With no allow list, every media app is included." />
+
+        <Button
+            android:id="@+id/btnWhitelist"
+            style="@style/CardButton"
+            android:layout_marginTop="8dp"
+            android:text="Allowed apps · All" />
+
+        <Button
+            android:id="@+id/btnBlacklist"
+            style="@style/CardButton"
+            android:layout_marginTop="8dp"
+            android:text="Blocked apps · None" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+</LinearLayout>

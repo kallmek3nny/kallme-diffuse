@@ -30,6 +30,8 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_NEXT_STYLE = "com.gushypushy.diffusereborn.WIDGET_NEXT_STYLE"
 
         private const val WIDGET_ART_PX = 144
+        private var cachedArtSource: Bitmap? = null
+        private var cachedRoundedArt: Bitmap? = null
 
         fun requestUpdate(context: Context) {
             val appCtx = context.applicationContext
@@ -76,7 +78,7 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
             } else {
                 MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
             }
-            val roundedArt = artSource?.let { buildRoundedWidgetBitmap(it) }
+            val roundedArt = artSource?.let { getOrBuildRoundedWidgetBitmap(it) }
 
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -111,7 +113,6 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
             for (id in widgetIds) {
                 manager.updateAppWidget(id, views)
             }
-            roundedArt?.recycle()
         }
 
         private fun actionPendingIntent(context: Context, action: String, requestCode: Int): PendingIntent {
@@ -124,7 +125,10 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun buildRoundedWidgetBitmap(source: Bitmap): Bitmap? {
+        private fun getOrBuildRoundedWidgetBitmap(source: Bitmap): Bitmap? {
+            if (cachedArtSource === source && cachedRoundedArt?.isRecycled == false) {
+                return cachedRoundedArt
+            }
             return try {
                 val scaled = Bitmap.createScaledBitmap(source, WIDGET_ART_PX, WIDGET_ART_PX, true)
                 val out = Bitmap.createBitmap(WIDGET_ART_PX, WIDGET_ART_PX, Bitmap.Config.ARGB_8888)
@@ -135,6 +139,8 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
                 val r = WIDGET_ART_PX * 0.24f
                 canvas.drawRoundRect(RectF(0f, 0f, WIDGET_ART_PX.toFloat(), WIDGET_ART_PX.toFloat()), r, r, paint)
                 if (scaled !== source && !scaled.isRecycled) scaled.recycle()
+                cachedArtSource = source
+                cachedRoundedArt = out
                 out
             } catch (_: Exception) {
                 null
