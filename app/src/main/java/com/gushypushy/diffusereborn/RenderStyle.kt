@@ -361,6 +361,7 @@ enum class RenderStyle(
         ) {
             val minDim = min(w, h).coerceAtLeast(1f)
             val s = stretch.coerceAtLeast(0.05f)
+            val vigRadius = (hypot(w.toDouble(), h.toDouble()).toFloat() / 1.2f).coerceAtLeast(1f)
             shader.setFloatUniform("halfRes", w * 0.5f, h * 0.5f)
             shader.setFloatUniform("uvScale", s / minDim, 1f / (s * minDim))
             shader.setFloatUniform("uvBias", 0.5f - 0.5f * s, 0.5f - 0.5f / s)
@@ -369,6 +370,8 @@ enum class RenderStyle(
             shader.setFloatUniform("animC", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("transitionMode", transitionStyle.shaderMode)
             shader.setFloatUniform("grain", grainStrength.coerceIn(0f, 1f))
+            shader.setFloatUniform("invVigRadius", 1f / vigRadius)
+            shader.setFloatUniform("vignette", 0f)
             if (colorMatrix3x3 != null && colorMatrix3x3.size >= 9) {
                 shader.setFloatUniform("hasColorTune", 1f)
                 shader.setFloatUniform("colorRow0", colorMatrix3x3[0], colorMatrix3x3[1], colorMatrix3x3[2])
@@ -455,6 +458,8 @@ private const val OG_DIFFUSE_AGSL = """
     uniform float3 colorRow2;
     uniform float transitionMode;
     uniform float grain;
+    uniform float vignette;
+    uniform float invVigRadius;
 
     // Exact-integer 4-corner SIMD polynomial hash + C2 quintic interpolation:
     // Adjacent cells evaluate the exact same bitwise integer coordinates for shared corners,
@@ -562,6 +567,12 @@ private const val OG_DIFFUSE_AGSL = """
                 dot(outRgb, half3(colorRow2))
             );
         }
+        if (vignette > 0.001) {
+            float2 vd = (fragCoord - halfRes) * invVigRadius;
+            float vr = sqrt(max(dot(vd, vd), 0.0));
+            half vigMask = half(clamp((vr - 0.4) * 1.6666667, 0.0, 1.0) * vignette);
+            outRgb *= (half(1.0) - vigMask);
+        }
         return half4(clamp(outRgb + half3(d, d, d), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
     }
 """
@@ -599,6 +610,8 @@ private const val SHARED_HEADER = """
     uniform float3 colorRow2;
     uniform float transitionMode;
     uniform float grain;
+    uniform float vignette;
+    uniform float invVigRadius;
 
     // Trig-free FMA polynomial hash avoids SFU sin() stalls on mobile GPUs while keeping
     // identical smooth FBM value-noise distribution across all 9 new styles.
@@ -742,6 +755,12 @@ private const val SHARED_HEADER = """
                 dot(outRgb, half3(colorRow1)),
                 dot(outRgb, half3(colorRow2))
             );
+        }
+        if (vignette > 0.001) {
+            float2 vd = (fragCoord - halfRes) * invVigRadius;
+            float vr = sqrt(max(dot(vd, vd), 0.0));
+            half vigMask = half(clamp((vr - 0.4) * 1.6666667, 0.0, 1.0) * vignette);
+            outRgb *= (half(1.0) - vigMask);
         }
         return half4(clamp(outRgb + half3(d, d, d), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0)), half(1.0));
     }

@@ -169,6 +169,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var fluidOffsetY = 0f
     private var fluidContrast = 1f
     private var userGrainOpacity = 0.22f
+    private var userVignetteNorm = 0f
     private var fluidTravelX = 1f
     private var fluidTravelY = 0f
 
@@ -190,6 +191,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var boundField: BitmapShader? = null
     private var boundOldField: BitmapShader? = null
     private var boundMix = Float.NaN
+    private var boundBorder = Float.NaN
+    private var boundVignette = Float.NaN
     private var fieldShaderBitmap: Bitmap? = null
     private var fieldShader: BitmapShader? = null
     private var oldFieldShaderBitmap: Bitmap? = null
@@ -341,6 +344,7 @@ class DiffusePreviewView @JvmOverloads constructor(
         fluidOffsetY = (prefs.getIntCompat("fluid_offset_y", 50) - 50) / 100f
         fluidContrast = prefs.getIntCompat("fluid_contrast", 50) / 50f
         userGrainOpacity = prefs.getIntCompat("grain", 22).toFloat() / 100f
+        userVignetteNorm = ((prefs.getIntCompat("vignette", 0).toFloat() / 100f) * 200f / 255f).coerceIn(0f, 1f)
         fluidTravelX = cos(fluidDirection)
         fluidTravelY = sin(fluidDirection)
         uniformsDirty = true
@@ -513,6 +517,8 @@ class DiffusePreviewView @JvmOverloads constructor(
                 boundField = null
                 boundOldField = null
                 boundMix = Float.NaN
+                boundBorder = Float.NaN
+                boundVignette = Float.NaN
                 uniformsDirty = true
             }
 
@@ -558,13 +564,21 @@ class DiffusePreviewView @JvmOverloads constructor(
             if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
             shaderWidth = drawW
             shaderHeight = drawH
+            boundVignette = 0f
             uniformsDirty = false
         }
 
         val morphedTime = noiseClock * fluidMorph
         shader.setFloatUniform("timeScaled", noiseClock)
         RenderStyle.setFramePrecomputedUniforms(shader, currentStyle, morphedTime)
-        shader.setFloatUniform("border", borderValue)
+        if (borderValue != boundBorder) {
+            shader.setFloatUniform("border", borderValue)
+            boundBorder = borderValue
+        }
+        if (userVignetteNorm != boundVignette) {
+            shader.setFloatUniform("vignette", userVignetteNorm)
+            boundVignette = userVignetteNorm
+        }
         if (fluidSwirl != 0f) {
             val angle = fluidSwirl * sin(morphedTime * 0.3f)
             shader.setFloatUniform("rotation", cos(angle), sin(angle))

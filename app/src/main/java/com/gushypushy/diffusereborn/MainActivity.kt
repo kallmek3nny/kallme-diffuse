@@ -124,6 +124,7 @@ class MainActivity : Activity() {
     private var lastAccentTint: Int = 0xFFFFFFFF.toInt()
     private var lastPlayingState: Boolean? = null
     private var cachedAudioGranted: Boolean = false
+    private var liveDotPulse: android.animation.ObjectAnimator? = null
     private var receiverRegistered = false
 
     private data class SliderSetting(
@@ -577,6 +578,9 @@ class MainActivity : Activity() {
         // Lightweight GPU-only page reveal (alpha + subtle rise) avoids AutoTransition's full-tree
         // layout capture jank when switching tabs on 120 Hz displays.
         if (animate && changed && targetPage != null) {
+            if (mainScroll.scrollY > dp(32)) {
+                mainScroll.smoothScrollTo(0, 0)
+            }
             targetPage.animate().cancel()
             targetPage.alpha = 0f
             targetPage.translationY = dp(8).toFloat()
@@ -1088,6 +1092,7 @@ class MainActivity : Activity() {
         peekStyleNameView.text = activeStyle.prefValue
         peekMetaView.text = "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size}  ·  Swipe or tap"
         updatePreviewHintLabel(activeStyle)
+        val activeDotColor = activeDotHarmonizedColor()
         for ((style, views) in styleTiles) {
             val selected = style == activeStyle
             views.tile.setBackgroundResource(
@@ -1096,6 +1101,9 @@ class MainActivity : Activity() {
             views.tile.isSelected = selected
             views.subtitle.setTextColor(if (selected) 0xE6FFFFFF.toInt() else 0x94FFFFFF.toInt())
             views.activeDot.visibility = if (selected) View.VISIBLE else View.INVISIBLE
+            if (selected) {
+                (views.activeDot.background as? GradientDrawable)?.setColor(activeDotColor)
+            }
             views.emblem.setActive(selected)
         }
         for ((index, dot) in styleDotViews.withIndex()) {
@@ -1107,9 +1115,17 @@ class MainActivity : Activity() {
                 dot.layoutParams = lp
             }
             (dot.background as? GradientDrawable)?.setColor(
-                if (selected) 0xF5FFFFFF.toInt() else 0x52FFFFFF
+                if (selected) activeDotColor else 0x52FFFFFF
             )
         }
+    }
+
+    private fun activeDotHarmonizedColor(): Int {
+        val tint = if (lastDotTint != 0) lastDotTint else return 0xF5FFFFFF.toInt()
+        val r = (255 * 0.55f + Color.red(tint) * 0.45f).toInt().coerceIn(0, 255)
+        val g = (255 * 0.55f + Color.green(tint) * 0.45f).toInt().coerceIn(0, 255)
+        val b = (255 * 0.55f + Color.blue(tint) * 0.45f).toInt().coerceIn(0, 255)
+        return Color.argb(248, r, g, b)
     }
 
     private fun styleSliderValuePill(valueView: TextView, current: Int, defaultValue: Int) {
@@ -1352,6 +1368,32 @@ class MainActivity : Activity() {
             previewShowcase.triggerPulse(0.65f)
             showToast("Returned to live album colors")
         }
+
+        // 1-tap cover art inside Now Playing island to pin/unpin the active vibe effortlessly.
+        albumArtView.isClickable = true
+        attachGlassPressSpring(albumArtView)
+        albumArtView.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val pinned = PaletteHistoryStore.getPinned(this)
+            if (pinned != null) {
+                PaletteHistoryStore.unpin(this)
+                refreshNowPlaying()
+                previewShowcase.triggerPulse(0.65f)
+                showToast("Unpinned \"${pinned.title}\"")
+                return@setOnClickListener
+            }
+            val currentSnap = PaletteHistoryStore.getHistory(this).firstOrNull()
+            if (currentSnap != null) {
+                PaletteHistoryStore.pin(this, currentSnap)
+                refreshNowPlaying()
+                previewShowcase.triggerPulse(0.85f)
+                previewView.triggerPulse(0.70f)
+                showToast("Pinned \"${currentSnap.title}\"")
+            } else {
+                previewShowcase.triggerPulse(0.85f)
+                showToast("Play a track to pin its vibe")
+            }
+        }
     }
 
     private fun attachGlassPressSpring(target: View) {
@@ -1441,7 +1483,8 @@ class MainActivity : Activity() {
             pinned != null -> pinned.title
             else -> "Nothing playing"
         }
-        liveDot.alpha = if ((!waiting && MusicListenerService.currentIsPlaying) || pinned != null) 1f else 0.30f
+        val livePlaying = !waiting && MusicListenerService.currentIsPlaying
+        syncLiveDotPulse(active = activityResumed && livePlaying, lit = livePlaying || pinned != null)
 
         val artist = MusicListenerService.currentArtist.trim()
         val liveBpm = if (!waiting && MusicListenerService.currentIsPlaying) AdaptiveTempoTracker.liveBpm else 0
@@ -1536,6 +1579,7 @@ class MainActivity : Activity() {
                     )
                 )
             }
+            refreshStyleSelection()
         }
         albumArtHalo.alpha = if (art == null) 0f else 0.85f
         albumArtView.alpha = if (art == null) 0.65f else 1f
@@ -1832,6 +1876,21 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    private fun syncLiveDotPulse(active: Boolean, lit: Boolean) {
+        if (active) {
+            val anim = liveDotPulse ?: android.animation.ObjectAnimator.ofFloat(liveDot, View.ALPHA, 1f, 0.38f).apply {
+                duration = 950L
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                liveDotPulse = this
+            }
+            if (!anim.isRunning) anim.start()
+        } else {
+            liveDotPulse?.cancel()
+            liveDot.alpha = if (lit) 1f else 0.30f
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
@@ -1840,10 +1899,12 @@ class MainActivity : Activity() {
         refreshStyleSelection()
         refreshPermissionState()
         refreshWallpaperStatus()
+        refreshNowPlaying()
     }
 
     override fun onPause() {
         activityResumed = false
+        liveDotPulse?.cancel()
         previewShowcase.onPause()
         previewView.onPause()
         super.onPause()

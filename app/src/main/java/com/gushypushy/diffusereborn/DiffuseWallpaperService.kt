@@ -44,7 +44,7 @@ class DiffuseWallpaperService : WallpaperService() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+        if (level >= TRIM_MEMORY_BACKGROUND) {
             DiffuseFieldBuilder.trimCache()
             PaletteHistoryStore.trimArtworkCache()
             DiffuseAppWidgetProvider.trimCache()
@@ -111,6 +111,8 @@ class DiffuseWallpaperService : WallpaperService() {
         // --- SURGE & CHARGING PULSE LOGIC ---
         private var surgeProgress = 0f
         private var chargePulseProgress = 0f
+        private val chargePulseColors = IntArray(5)
+        private val chargePulseStops = floatArrayOf(0f, 0.56f, 0.78f, 0.90f, 1f)
         private val chargePulsePaint by lazy {
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 isDither = true
@@ -359,6 +361,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private var ogBoundOldField: BitmapShader? = null
         private var ogBoundMix = Float.NaN
         private var ogBoundBorder = Float.NaN
+        private var ogBoundVignette = Float.NaN
         private val grainPoints = FloatArray(36 * 2)
         private val grainPaint = Paint().apply {
             color = Color.WHITE
@@ -1335,6 +1338,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     ogBoundOldField = null
                     ogBoundMix = Float.NaN
                     ogBoundBorder = Float.NaN
+                    ogBoundVignette = Float.NaN
                     ogUniformsDirty = true
                 }
             val fieldShader = cachedFieldShader(field, previous = false)
@@ -1380,6 +1384,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 fluidTravelY = sin(fluidDirection)
                 ogShaderWidth = drawW
                 ogShaderHeight = drawH
+                ogBoundVignette = 0f
                 ogUniformsDirty = false
             }
             val morphedTime = ogNoiseClock * fluidMorph
@@ -1389,6 +1394,11 @@ class DiffuseWallpaperService : WallpaperService() {
             if (borderVal != ogBoundBorder) {
                 shader.setFloatUniform("border", borderVal)
                 ogBoundBorder = borderVal
+            }
+            val vigVal = if (isCenterArtEnabled) 0f else computeEffectiveVignetteNorm()
+            if (vigVal != ogBoundVignette) {
+                shader.setFloatUniform("vignette", vigVal)
+                ogBoundVignette = vigVal
             }
             if (fluidSwirl != 0f) {
                 val angle = fluidSwirl * sin(morphedTime * 0.3f)
@@ -1542,22 +1552,28 @@ class DiffuseWallpaperService : WallpaperService() {
             val ringTint = withAlpha(accent, (fade * 125f).toInt())
             val innerGlow = withAlpha(accent, (fade * 52f).toInt())
 
+            chargePulseColors[0] = Color.TRANSPARENT
+            chargePulseColors[1] = innerGlow
+            chargePulseColors[2] = ringTint
+            chargePulseColors[3] = ringPeak
+            chargePulseColors[4] = Color.TRANSPARENT
             chargePulsePaint.shader = RadialGradient(
                 cx,
                 cy,
                 radius,
-                intArrayOf(
-                    Color.TRANSPARENT,
-                    innerGlow,
-                    ringTint,
-                    ringPeak,
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.56f, 0.78f, 0.90f, 1f),
+                chargePulseColors,
+                chargePulseStops,
                 Shader.TileMode.CLAMP
             )
             canvas.drawRect(0f, 0f, w, h, chargePulsePaint)
             chargePulsePaint.shader = null
+        }
+
+        private fun computeEffectiveVignetteNorm(): Float {
+            val shieldFloor = if (isOledShieldActive()) 148f else 0f
+            val base = maxOf(userVignette, shieldFloor)
+            if (base <= 0f) return 0f
+            return ((base + bassEnergy * 100f).coerceIn(0f, 255f)) / 255f
         }
 
         private fun drawVignetteLayer(canvas: Canvas) {
@@ -1674,13 +1690,15 @@ class DiffuseWallpaperService : WallpaperService() {
                         }
                     }
 
-                    // On API 33+ AGSL shaders, organic film grain is folded directly into the single
-                    // fragment pass (zero extra GPU draw call / pipeline switch!). Only run the Canvas
-                    // point-grain pass on the legacy API < 33 fallback.
+                    // On API 33+ AGSL shaders, organic film grain & vignette are both folded into
+                    // the single fragment pass (1 single GPU draw call per frame, even under OLED
+                    // Shield!). Only draw separate Canvas overlays on API < 33 or over Center Art.
                     if (!lastFrameUsedAgsl) {
                         drawOgGrain(canvas, w, h)
+                        drawVignetteLayer(canvas)
+                    } else if (isCenterArtEnabled) {
+                        drawVignetteLayer(canvas)
                     }
-                    drawVignetteLayer(canvas)
 
                     if (isWidgetEnabled) {
                         val widgetX = (w * userPosX); val widgetY = (h * userPosY)
