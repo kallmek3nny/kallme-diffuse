@@ -341,10 +341,6 @@ class DiffuseWallpaperService : WallpaperService() {
         private var vignetteShaderH = 0
         private var screenW = 0
         private var screenH = 0
-        private var nativeW = 0
-        private var nativeH = 0
-        private var appliedFixedW = 0
-        private var appliedFixedH = 0
 
         // COLORS & TRANSITION
         private var drawingColors: MutableList<Int> = MusicListenerService.currentColors.toMutableList()
@@ -511,6 +507,14 @@ class DiffuseWallpaperService : WallpaperService() {
         private var ogWarpFailed = false
         private var ogShaderWidth = 0f
         private var ogShaderHeight = 0f
+        private var shaderRenderNode: android.graphics.RenderNode? = null
+        private var shaderLayerW = 0
+        private var shaderLayerH = 0
+        private val shaderUpscalePaint = Paint().apply {
+            isFilterBitmap = true
+            isDither = true
+            isAntiAlias = false
+        }
         private var fluidTravelX = 0f
         private var fluidTravelY = 0f
         private var ogFieldShaderBitmap: Bitmap? = null
@@ -694,6 +698,10 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogBoundField = null
                 ogBoundOldField = null
                 ogRuntimeShader = null
+                shaderRenderNode?.discardDisplayList()
+                shaderRenderNode = null
+                shaderLayerW = 0
+                shaderLayerH = 0
             } catch (e: Exception) {}
         }
 
@@ -703,28 +711,25 @@ class DiffuseWallpaperService : WallpaperService() {
             if (isDoubleTapEnabled) gestureDetector.onTouchEvent(event)
             if (!isInkTrailsEnabled) return
 
-            val sx = if (nativeW > 0 && screenW > 0) screenW.toFloat() / nativeW.toFloat() else 1f
-            val sy = if (nativeH > 0 && screenH > 0) screenH.toFloat() / nativeH.toFloat() else 1f
-
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     inkPointerId = event.getPointerId(0)
                     val palette = PaletteHistoryStore.pinnedSnapshot?.colors ?: MusicListenerService.currentColors
                     val color = applyTuning(palette.firstOrNull() ?: Color.LTGRAY)
                     val ink = lerpColor(color, Color.WHITE, if (Color.luminance(color) < 0.24f) 0.45f else 0.18f)
-                    inkTrails.begin(event.x * sx, event.y * sy, min(screenW, screenH), ink)
+                    inkTrails.begin(event.x, event.y, min(screenW, screenH), ink)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val pointer = event.findPointerIndex(inkPointerId)
                     if (pointer < 0) return
                     for (index in 0 until event.historySize) {
                         inkTrails.move(
-                            event.getHistoricalX(pointer, index) * sx,
-                            event.getHistoricalY(pointer, index) * sy,
+                            event.getHistoricalX(pointer, index),
+                            event.getHistoricalY(pointer, index),
                             event.getHistoricalEventTime(index)
                         )
                     }
-                    inkTrails.move(event.getX(pointer) * sx, event.getY(pointer) * sy, event.eventTime)
+                    inkTrails.move(event.getX(pointer), event.getY(pointer), event.eventTime)
                     hasInkTrails = true
                     staticFrameDrawn = false
                 }
@@ -750,8 +755,10 @@ class DiffuseWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: android.view.SurfaceHolder?) {
             surfaceReady = false
             appliedFrameRate = 0f
-            appliedFixedW = 0
-            appliedFixedH = 0
+            shaderRenderNode?.discardDisplayList()
+            shaderRenderNode = null
+            shaderLayerW = 0
+            shaderLayerH = 0
             updateDrawingState()
             super.onSurfaceDestroyed(holder)
         }
@@ -945,12 +952,6 @@ class DiffuseWallpaperService : WallpaperService() {
 
         override fun onSurfaceChanged(holder: android.view.SurfaceHolder?, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
-            if (width > 0 && height > 0 && (width != appliedFixedW || height != appliedFixedH)) {
-                nativeW = width
-                nativeH = height
-                appliedFixedW = 0
-                appliedFixedH = 0
-            }
             if (width != screenW || height != screenH) {
                 screenW = width
                 screenH = height
@@ -963,36 +964,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 staticFrameDrawn = false
                 clearInkTrails()
             }
-            updateSurfaceResolutionScale()
+            liveRenderScalePercent = (currentStyle.renderScale * 100f).toInt()
             applySurfaceFrameRate()
-        }
-
-        /**
-         * Scales the wallpaper backing Surface via HWC (zero-cost Display Processor upscaling)
-         * when no text/artwork overlays require native 1:1 pixels:
-         * - 0.60x (~64% fewer GPU shader pixels & gralloc bandwidth) on smooth washes
-         * - 0.78x (~39% fewer GPU shader pixels & gralloc bandwidth) on crisp geometric styles
-         * - 1.00x native resolution whenever Center Artwork or Now Playing overlay is enabled.
-         */
-        private fun updateSurfaceResolutionScale() {
-            if (!surfaceReady || nativeW <= 0 || nativeH <= 0) return
-            val desiredScale = if (isWidgetEnabled || isCenterArtEnabled) 1.0f else currentStyle.renderScale
-            liveRenderScalePercent = (desiredScale * 100f).toInt()
-            if (desiredScale >= 0.99f) {
-                if (appliedFixedW != 0 || appliedFixedH != 0) {
-                    appliedFixedW = 0
-                    appliedFixedH = 0
-                    runCatching { surfaceHolder.setSizeFromLayout() }
-                }
-                return
-            }
-            val tw = ((nativeW * desiredScale).toInt() and 1.inv()).coerceAtLeast(320)
-            val th = ((nativeH * desiredScale).toInt() and 1.inv()).coerceAtLeast(320)
-            if (tw != appliedFixedW || th != appliedFixedH) {
-                appliedFixedW = tw
-                appliedFixedH = th
-                runCatching { surfaceHolder.setFixedSize(tw, th) }
-            }
         }
 
         private fun buildVignetteBitmap(width: Int, height: Int): Bitmap? {
@@ -1175,10 +1148,10 @@ class DiffuseWallpaperService : WallpaperService() {
             fluidResponse = 0.2f + prefs.getIntCompat("fluid_response", 20) / 100f * 4f
             fluidTreble = prefs.getIntCompat("fluid_treble", 0) / 100f
             TARGET_FPS = if (isPowerSaver) 30f else prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60).toFloat()
+            liveRenderScalePercent = (currentStyle.renderScale * 100f).toInt()
             ogUniformsDirty = true
             staticFrameDrawn = false
             refreshAudioPermissionCache()
-            updateSurfaceResolutionScale()
             syncBatteryShieldState()
             if (drawing) {
                 syncVisualizerWithPlayback()
@@ -2056,8 +2029,15 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("fieldMix", mix)
                 ogBoundMix = mix
             }
-            if (ogUniformsDirty || w != ogShaderWidth || h != ogShaderHeight) {
-                shader.setFloatUniform("resolution", w, h)
+            val renderScale = currentStyle.renderScale
+            val useScaledLayer = renderScale < 0.99f && w >= 480f && h >= 480f
+            val targetW = if (useScaledLayer) ((w * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else w.toInt()
+            val targetH = if (useScaledLayer) ((h * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else h.toInt()
+            val drawW = targetW.toFloat()
+            val drawH = targetH.toFloat()
+
+            if (ogUniformsDirty || drawW != ogShaderWidth || drawH != ogShaderHeight) {
+                shader.setFloatUniform("resolution", drawW, drawH)
                 shader.setFloatUniform("fieldRes", ogFieldPx.toFloat(), ogFieldPx.toFloat())
                 shader.setFloatUniform("scale", ogUserScale)
                 shader.setFloatUniform("turbulence", fluidTurbulence)
@@ -2067,14 +2047,14 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("offsetY", fluidOffsetY)
                 shader.setFloatUniform("contrast", fluidContrast)
                 RenderStyle.setStaticPrecomputedUniforms(
-                    shader, w, h, fluidStretch, ogColorMatrix3x3, currentTransitionStyle
+                    shader, drawW, drawH, fluidStretch, ogColorMatrix3x3, currentTransitionStyle
                 )
                 if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
                 if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
                 fluidTravelX = cos(fluidDirection)
                 fluidTravelY = sin(fluidDirection)
-                ogShaderWidth = w
-                ogShaderHeight = h
+                ogShaderWidth = drawW
+                ogShaderHeight = drawH
                 ogUniformsDirty = false
             }
             val morphedTime = ogNoiseClock * fluidMorph
@@ -2093,10 +2073,37 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("travel", fluidTravelX * ogNoiseClock * fluidFlow, fluidTravelY * ogNoiseClock * fluidFlow)
             }
             shader.setFloatUniform("clockCos", cos(morphedTime))
-            ogFieldPaint.shader = shader
-            ogFieldPaint.colorFilter = null
-            canvas.drawRect(0f, 0f, w, h, ogFieldPaint)
-            ogFieldPaint.shader = null
+
+            if (useScaledLayer) {
+                // Render the AGSL shader into a compact GPU RenderNode compositing layer (55% = 70% fewer
+                // fragment pixels on smooth washes; 78% = 39% fewer on crisp styles), then bilinearly blit
+                // to the native surface while keeping text, Center Art & Ink Trails at 100% native resolution.
+                val node = shaderRenderNode ?: android.graphics.RenderNode("DiffuseShaderLayer").also {
+                    it.setUseCompositingLayer(true, shaderUpscalePaint)
+                    shaderRenderNode = it
+                }
+                if (shaderLayerW != targetW || shaderLayerH != targetH) {
+                    node.setPosition(0, 0, targetW, targetH)
+                    shaderLayerW = targetW
+                    shaderLayerH = targetH
+                }
+                val rc = node.beginRecording(targetW, targetH)
+                ogFieldPaint.shader = shader
+                ogFieldPaint.colorFilter = null
+                rc.drawRect(0f, 0f, drawW, drawH, ogFieldPaint)
+                ogFieldPaint.shader = null
+                node.endRecording()
+
+                canvas.save()
+                canvas.scale(w / drawW, h / drawH)
+                canvas.drawRenderNode(node)
+                canvas.restore()
+            } else {
+                ogFieldPaint.shader = shader
+                ogFieldPaint.colorFilter = null
+                canvas.drawRect(0f, 0f, w, h, ogFieldPaint)
+                ogFieldPaint.shader = null
+            }
         }
 
         /** Reuse the shader wrappers bound to RuntimeShader children instead of allocating two per frame. */

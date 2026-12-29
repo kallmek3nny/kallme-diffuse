@@ -40,7 +40,7 @@ enum class RenderStyle(
         swatchStart = 0xFF6B8EF7.toInt(),
         swatchEnd = 0xFF9C6BF5.toInt(),
         usesAnimUniforms = false,
-        renderScale = 0.60f,
+        renderScale = 0.55f,
         shaderSource = OG_DIFFUSE_AGSL
     ),
     MESH_AURA(
@@ -51,7 +51,7 @@ enum class RenderStyle(
         swatchStart = 0xFFFF6EA8.toInt(),
         swatchEnd = 0xFF56C6FF.toInt(),
         usesAnimUniforms = true,
-        renderScale = 0.60f,
+        renderScale = 0.55f,
         shaderSource = SHARED_HEADER + MESH_AURA_MAIN
     ),
     LIQUID_GLASS(
@@ -73,7 +73,7 @@ enum class RenderStyle(
         swatchStart = 0xFF39E6B8.toInt(),
         swatchEnd = 0xFF7D5CFF.toInt(),
         usesAnimUniforms = false,
-        renderScale = 0.60f,
+        renderScale = 0.55f,
         shaderSource = SHARED_HEADER + AURORA_SILK_MAIN
     ),
     FLUTED_GLASS(

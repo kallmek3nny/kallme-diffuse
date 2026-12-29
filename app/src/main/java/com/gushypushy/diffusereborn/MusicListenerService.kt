@@ -473,7 +473,7 @@ class MusicListenerService : NotificationListenerService() {
                     if (working !== original) working.recycle()
                     return@execute
                 }
-                val targetSize = maxOf(working.width, working.height).coerceIn(256, 960)
+                val targetSize = maxOf(working.width, working.height).coerceIn(256, 512)
                 artBitmap = Bitmap.createScaledBitmap(working, targetSize, targetSize, true)
                 if (working !== original && working !== artBitmap) working.recycle()
                 val published = artBitmap

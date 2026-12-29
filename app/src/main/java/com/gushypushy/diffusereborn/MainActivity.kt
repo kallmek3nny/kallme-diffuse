@@ -92,6 +92,8 @@ class MainActivity : Activity() {
     private lateinit var recentPalettesRow: LinearLayout
     private lateinit var recentVibesHeader: TextView
     private lateinit var btnUnpinVibe: TextView
+    private lateinit var topAuraGlow: View
+    private lateinit var albumArtHalo: View
     private var lastHistoryVersion = -1L
     private var activeTabIndex = 0
     private var activityResumed = false
@@ -257,6 +259,8 @@ class MainActivity : Activity() {
         recentPalettesRow = findViewById(R.id.recentPalettesRow)
         recentVibesHeader = findViewById(R.id.textRecentVibesHeader)
         btnUnpinVibe = findViewById(R.id.btnUnpinVibe)
+        topAuraGlow = findViewById(R.id.topAuraGlow)
+        albumArtHalo = findViewById(R.id.albumArtHalo)
         PaletteHistoryStore.ensureLoaded(this)
 
         // Render the blurred ambient backdrop directly from the 256px RGBA_F16 Kawase field at
@@ -1065,14 +1069,13 @@ class MainActivity : Activity() {
         val activeStyle = RenderStyle.fromPreference(
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
         )
-        val nativeOverlays = prefs.getBooleanCompat("widget_on", true) || prefs.getBooleanCompat("center_art_on", false)
-        val scalePct = if (nativeOverlays) 100 else (activeStyle.renderScale * 100f).toInt()
+        val scalePct = (activeStyle.renderScale * 100f).toInt()
         val shieldTag = when {
             DiffuseWallpaperService.liveOledShieldActive -> "OLED shield ACTIVE"
             oledShieldOn -> "OLED shield <15%"
             else -> "OLED shield off"
         }
-        batteryStatusView.text = "$modeTag $fpsLabel · ${scalePct}% HWC scale · ${layers}L FP16 · $shieldTag"
+        batteryStatusView.text = "$modeTag $fpsLabel · ${scalePct}% GPU layer · ${layers}L FP16 · $shieldTag"
     }
 
     private fun updateExpandableGroup(groupId: Int, expanded: Boolean, animate: Boolean) {
@@ -1108,7 +1111,12 @@ class MainActivity : Activity() {
             }
         }
 
-        findViewById<Button>(R.id.btnSetWallpaper).setOnClickListener { view ->
+        val setWallpaperBtn = findViewById<Button>(R.id.btnSetWallpaper)
+        attachGlassPressSpring(setWallpaperBtn)
+        findViewById<View>(R.id.btnBottomPeek)?.let { attachGlassPressSpring(it) }
+        findViewById<View>(R.id.btnHeaderDeskMode)?.let { attachGlassPressSpring(it) }
+
+        setWallpaperBtn.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(
@@ -1118,6 +1126,14 @@ class MainActivity : Activity() {
             }
             runCatching { startActivity(intent) }
                 .onFailure { runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } }
+        }
+
+        findViewById<Button>(R.id.btnTestChargePulse)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            sendBroadcast(Intent(DiffuseWallpaperService.ACTION_CHARGE_PULSE).setPackage(packageName))
+            previewView.triggerPulse(1.25f)
+            previewShowcase.triggerPulse(1.25f)
+            showToast("Charging pulse sent to live wallpaper")
         }
 
         findViewById<View>(R.id.btnMediaPrev)?.setOnClickListener { view ->
@@ -1174,6 +1190,22 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnSavePreset).setOnClickListener { showSavePresetDialog() }
         findViewById<Button>(R.id.btnLoadPreset).setOnClickListener { showLoadPresetDialog() }
         findViewById<Button>(R.id.btnResetAll).setOnClickListener { confirmReset() }
+    }
+
+    private fun attachGlassPressSpring(target: View) {
+        target.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90L).setInterpolator(tabEase).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(tabEase).start()
+                }
+            }
+            false
+        }
     }
 
     private fun requestPinHomeWidget() {
@@ -1248,10 +1280,14 @@ class MainActivity : Activity() {
         liveDot.alpha = if ((!waiting && MusicListenerService.currentIsPlaying) || pinned != null) 1f else 0.30f
 
         val artist = MusicListenerService.currentArtist.trim()
+        val liveBpm = if (!waiting && MusicListenerService.currentIsPlaying) AdaptiveTempoTracker.liveBpm else 0
         artistView.text = when {
-            !waiting && artist.isNotBlank() && artist != "Waiting for music..." ->
-                if (MusicListenerService.currentIsPlaying) artist else "$artist  ·  Paused"
-            !waiting -> "Now playing"
+            !waiting && artist.isNotBlank() && artist != "Waiting for music..." -> when {
+                MusicListenerService.currentIsPlaying && liveBpm > 0 -> "$artist  ·  $liveBpm BPM"
+                MusicListenerService.currentIsPlaying -> artist
+                else -> "$artist  ·  Paused"
+            }
+            !waiting -> if (liveBpm > 0) "Now playing  ·  $liveBpm BPM" else "Now playing"
             pinned != null -> if (pinned.artist.isNotBlank()) "Pinned  ·  ${pinned.artist}" else "Pinned vibe"
             else -> "Play music to mirror its palette"
         }
@@ -1307,7 +1343,26 @@ class MainActivity : Activity() {
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(1), rimColor)
             }
+            // Subtle album-accented ambient aura at top of screen + soft glowing halo under cover art.
+            topAuraGlow.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.argb(46, Color.red(dotTint), Color.green(dotTint), Color.blue(dotTint)),
+                    Color.TRANSPARENT
+                )
+            )
+            albumArtHalo.background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(32).toFloat()
+                setColors(
+                    intArrayOf(
+                        Color.argb(120, Color.red(dotTint), Color.green(dotTint), Color.blue(dotTint)),
+                        Color.TRANSPARENT
+                    )
+                )
+            }
         }
+        albumArtHalo.alpha = if (art == null) 0f else 0.85f
         albumArtView.alpha = if (art == null) 0.65f else 1f
         if (PaletteHistoryStore.stateVersion != lastHistoryVersion) {
             refreshRecentPalettes()
