@@ -491,7 +491,10 @@ class MusicListenerService : NotificationListenerService() {
                     return@execute
                 }
                 val colorBitmap = Bitmap.createScaledBitmap(published, 64, 64, true)
-                val palette = Palette.from(colorBitmap).maximumColorCount(16).generate()
+                val palette = Palette.from(colorBitmap)
+                    .resizeBitmapArea(0)
+                    .maximumColorCount(16)
+                    .generate()
                 colorBitmap.recycle()
                 val swatches = palette.swatches.filter {
                     it.hsl[1] > 0.25f && it.hsl[2] > 0.15f && it.hsl[2] < 0.85f
@@ -506,6 +509,17 @@ class MusicListenerService : NotificationListenerService() {
                     palette.getMutedColor(Color.rgb(40, 40, 40))
                 ).distinct().toMutableList()
                 while (colors.size < 5) colors.add(colors[0])
+                // Record palette history + 128px thumbnail scaling off the main thread so track
+                // switches never stall DiffuseWallpaperService's Choreographer render loop.
+                if (generation == artworkGeneration && track == trackKey()) {
+                    PaletteHistoryStore.recordTrack(
+                        context = this@MusicListenerService,
+                        title = currentTitle,
+                        artist = currentArtist,
+                        colors = colors,
+                        artwork = published
+                    )
+                }
                 handler.post {
                     if (generation != artworkGeneration || track != trackKey()) {
                         if (published !== currentAlbumArt) published.recycle()
@@ -515,13 +529,6 @@ class MusicListenerService : NotificationListenerService() {
                     lastProcessedTrack = track
                     currentColors = colors
                     currentAlbumArt = published
-                    PaletteHistoryStore.recordTrack(
-                        context = this@MusicListenerService,
-                        title = currentTitle,
-                        artist = currentArtist,
-                        colors = colors,
-                        artwork = published
-                    )
                     notifyMetadataChangedIfNeeded()
                     android.util.Log.d("DiffuseTransition", "artwork ready generation=$generation track=$currentTitle")
                 }

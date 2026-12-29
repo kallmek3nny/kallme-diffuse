@@ -81,10 +81,11 @@ class MainActivity : Activity() {
     private lateinit var tabRow: LinearLayout
     private lateinit var tabViews: List<TextView>
     private val pageViews = arrayOfNulls<View>(4)
-    private lateinit var fullscreenPeekOverlay: View
-    private lateinit var fullscreenControlsBar: View
-    private lateinit var peekStyleNameView: TextView
-    private lateinit var peekMetaView: TextView
+    private var fullscreenPeekOverlay: View? = null
+    private var fullscreenControlsBar: View? = null
+    private var peekStyleNameView: TextView? = null
+    private var peekMetaView: TextView? = null
+    private var lastBottomInsetPx = 0
     private lateinit var topHeaderBar: View
     private var batteryStatusView: TextView? = null
     private var tempoStatusView: TextView? = null
@@ -251,10 +252,6 @@ class MainActivity : Activity() {
         paletteSwatches = findViewById(R.id.paletteSwatches)
         tabIndicator = findViewById(R.id.tabIndicator)
         tabRow = findViewById(R.id.tabRow)
-        fullscreenPeekOverlay = findViewById(R.id.fullscreenPeekOverlay)
-        fullscreenControlsBar = findViewById(R.id.fullscreenControlsBar)
-        peekStyleNameView = findViewById(R.id.textPeekStyleName)
-        peekMetaView = findViewById(R.id.textPeekMeta)
         topHeaderBar = findViewById(R.id.topHeaderBar)
         recentPalettesSection = findViewById(R.id.recentPalettesSection)
         recentPalettesRow = findViewById(R.id.recentPalettesRow)
@@ -371,10 +368,11 @@ class MainActivity : Activity() {
                 dp(24) + safe.right,
                 dp(14) + safe.bottom
             )
-            val peekParams = fullscreenControlsBar.layoutParams as? ViewGroup.MarginLayoutParams
+            lastBottomInsetPx = safe.bottom
+            val peekParams = fullscreenControlsBar?.layoutParams as? ViewGroup.MarginLayoutParams
             if (peekParams != null) {
                 peekParams.bottomMargin = dp(24) + safe.bottom
-                fullscreenControlsBar.layoutParams = peekParams
+                fullscreenControlsBar?.layoutParams = peekParams
             }
             insets
         }
@@ -637,7 +635,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun attachStyleSwipeGesture(target: View, onSingleTap: () -> Unit) {
+    private fun attachStyleSwipeGesture(
+        target: View,
+        onSwipeDown: (() -> Unit)? = null,
+        onSingleTap: () -> Unit
+    ) {
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
@@ -656,6 +658,11 @@ class MainActivity : Activity() {
                 val start = e1 ?: return false
                 val dx = e2.x - start.x
                 val dy = e2.y - start.y
+                if (onSwipeDown != null && dy > dp(64) && dy > abs(dx) * 1.35f && velocityY > 260f) {
+                    target.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onSwipeDown()
+                    return true
+                }
                 if (abs(dx) > dp(42) && abs(dx) > abs(dy) * 1.25f && abs(velocityX) > 220f) {
                     target.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     val current = RenderStyle.fromPreference(
@@ -718,12 +725,30 @@ class MainActivity : Activity() {
             }
         }
         findViewById<View>(R.id.btnBottomPeek)?.setOnClickListener(openPeek)
-        findViewById<View>(R.id.fullscreenTapSurface)?.let { surface ->
-            attachStyleSwipeGesture(surface) {
+    }
+
+    private fun ensureFullscreenPeekInflated(): View? {
+        fullscreenPeekOverlay?.let { return it }
+        val stub = findViewById<android.view.ViewStub>(R.id.stubFullscreenPeek) ?: return null
+        val overlay = stub.inflate()
+        fullscreenPeekOverlay = overlay
+        fullscreenControlsBar = overlay.findViewById(R.id.fullscreenControlsBar)
+        peekStyleNameView = overlay.findViewById(R.id.textPeekStyleName)
+        peekMetaView = overlay.findViewById(R.id.textPeekMeta)
+        collectLiquidGlassViews(overlay)
+
+        val peekParams = fullscreenControlsBar?.layoutParams as? ViewGroup.MarginLayoutParams
+        if (peekParams != null) {
+            peekParams.bottomMargin = dp(24) + lastBottomInsetPx
+            fullscreenControlsBar?.layoutParams = peekParams
+        }
+
+        overlay.findViewById<View>(R.id.fullscreenTapSurface)?.let { surface ->
+            attachStyleSwipeGesture(surface, onSwipeDown = { exitFullscreenPeek() }) {
                 previewView.triggerPulse(1.0f)
             }
         }
-        findViewById<View>(R.id.btnPeekPrev)?.let { btn ->
+        overlay.findViewById<View>(R.id.btnPeekPrev)?.let { btn ->
             attachGlassPressSpring(btn)
             btn.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -733,7 +758,7 @@ class MainActivity : Activity() {
                 selectRenderStyle(RenderStyle.previous(current))
             }
         }
-        findViewById<View>(R.id.btnPeekNext)?.let { btn ->
+        overlay.findViewById<View>(R.id.btnPeekNext)?.let { btn ->
             attachGlassPressSpring(btn)
             btn.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -743,18 +768,26 @@ class MainActivity : Activity() {
                 selectRenderStyle(RenderStyle.next(current))
             }
         }
-        findViewById<View>(R.id.btnPeekClose)?.let { btn ->
+        overlay.findViewById<View>(R.id.btnPeekClose)?.let { btn ->
             attachGlassPressSpring(btn)
             btn.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 exitFullscreenPeek()
             }
         }
+        refreshStyleSelection()
+        return overlay
     }
 
     private fun enterFullscreenPeek() {
         if (isFullscreenPeek) return
+        val overlay = ensureFullscreenPeekInflated() ?: return
+        val controls = fullscreenControlsBar ?: return
         isFullscreenPeek = true
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
         previewShowcase.onPause()
         previewView.maxFps = 60f
         applyBackdropBlur(false)
@@ -766,11 +799,11 @@ class MainActivity : Activity() {
         }.start()
         previewScrim.animate().alpha(0f).setDuration(220L).start()
 
-        fullscreenPeekOverlay.alpha = 0f
-        fullscreenPeekOverlay.visibility = View.VISIBLE
-        fullscreenControlsBar.translationY = dp(20).toFloat()
-        fullscreenPeekOverlay.animate().alpha(1f).setDuration(220L).start()
-        fullscreenControlsBar.animate()
+        overlay.alpha = 0f
+        overlay.visibility = View.VISIBLE
+        controls.translationY = dp(20).toFloat()
+        overlay.animate().alpha(1f).setDuration(220L).start()
+        controls.animate()
             .translationY(0f)
             .setDuration(240L)
             .setInterpolator(tabEase)
@@ -781,11 +814,15 @@ class MainActivity : Activity() {
     private fun exitFullscreenPeek() {
         if (!isFullscreenPeek) return
         isFullscreenPeek = false
+        WindowCompat.getInsetsController(window, window.decorView)
+            .show(WindowInsetsCompat.Type.systemBars())
         previewView.maxFps = 12f
         applyBackdropBlur(true)
-        fullscreenPeekOverlay.animate().alpha(0f).setDuration(180L).withEndAction {
-            if (!isFullscreenPeek) fullscreenPeekOverlay.visibility = View.GONE
-        }.start()
+        fullscreenPeekOverlay?.let { overlay ->
+            overlay.animate().alpha(0f).setDuration(180L).withEndAction {
+                if (!isFullscreenPeek) overlay.visibility = View.GONE
+            }.start()
+        }
 
         mainScroll.visibility = View.VISIBLE
         bottomActionBar.visibility = View.VISIBLE
@@ -1113,6 +1150,11 @@ class MainActivity : Activity() {
         styleNameView.animate().cancel()
         styleNameView.alpha = 0.55f
         styleNameView.animate().alpha(1f).setDuration(190L).setInterpolator(tabEase).start()
+        peekStyleNameView?.let { p ->
+            p.animate().cancel()
+            p.alpha = 0.55f
+            p.animate().alpha(1f).setDuration(190L).setInterpolator(tabEase).start()
+        }
         previewFlashOverlay.animate().cancel()
         previewFlashOverlay.alpha = 0.16f
         previewFlashOverlay.animate().alpha(0f).setDuration(240L).setInterpolator(tabEase).start()
@@ -1130,8 +1172,8 @@ class MainActivity : Activity() {
         rendererPill.text = activeStyle.pillLabel
         styleNameView.text = activeStyle.prefValue
         styleDescriptionView.text = activeStyle.description
-        peekStyleNameView.text = activeStyle.prefValue
-        peekMetaView.text = "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size}  ·  Swipe or tap"
+        peekStyleNameView?.text = activeStyle.prefValue
+        peekMetaView?.text = "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size}  ·  Swipe or tap"
         updatePreviewHintLabel(activeStyle)
         val activeDotColor = activeDotHarmonizedColor()
         for ((style, views) in styleTiles) {
@@ -1573,10 +1615,26 @@ class MainActivity : Activity() {
         } else {
             MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
         }
+        var artCrossfaded = false
         if (art !== lastArtwork) {
+            val hadPrevious = lastArtwork != null
             if (art == null) albumArtView.setImageResource(R.drawable.ic_music_placeholder)
             else albumArtView.setImageBitmap(art)
             lastArtwork = art
+            if (hadPrevious && art != null) {
+                artCrossfaded = true
+                albumArtView.animate().cancel()
+                albumArtView.alpha = 0.58f
+                albumArtView.scaleX = 0.94f
+                albumArtView.scaleY = 0.94f
+                albumArtView.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(210L)
+                    .setInterpolator(tabEase)
+                    .start()
+            }
         }
 
         val colors = pinned?.colors ?: MusicListenerService.currentColors
@@ -1651,7 +1709,7 @@ class MainActivity : Activity() {
             refreshStyleSelection()
         }
         albumArtHalo.alpha = if (art == null) 0f else 0.85f
-        albumArtView.alpha = if (art == null) 0.65f else 1f
+        if (!artCrossfaded) albumArtView.alpha = if (art == null) 0.65f else 1f
         if (PaletteHistoryStore.stateVersion != lastHistoryVersion) {
             refreshRecentPalettes()
         }

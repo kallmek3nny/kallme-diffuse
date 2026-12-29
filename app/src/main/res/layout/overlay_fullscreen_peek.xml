@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fullscreenPeekOverlay"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:visibility="gone">
+
+    <View
+        android:id="@+id/fullscreenTapSurface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:contentDescription="Swipe to switch styles, swipe down to exit, or tap to pulse"
+        android:focusable="true" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassCapsule
+        android:id="@+id/fullscreenControlsBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="36dp"
+        android:paddingStart="8dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="7dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/btnPeekPrev"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/liquid_icon_circle"
+                android:contentDescription="Previous renderer style"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_prev" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:minWidth="136dp"
+                android:orientation="vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp">
+
+                <TextView
+                    android:id="@+id/textPeekStyleName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="OG Diffuse"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/textPeekMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="1 / 10 · Swipe or tap"
+                    android:textColor="#9CFFFFFF"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnPeekNext"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/liquid_icon_circle"
+                android:contentDescription="Next renderer style"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_next" />
+
+            <ImageButton
+                android:id="@+id/btnPeekClose"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/liquid_icon_circle"
+                android:contentDescription="Exit full-screen preview"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+    </com.gushypushy.diffusereborn.LiquidGlassCapsule>
+</FrameLayout>

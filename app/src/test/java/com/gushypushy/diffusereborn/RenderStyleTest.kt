@@ -240,6 +240,16 @@ class RenderStyleTest {
             assertTrue("x^3.2 drift at $x", kotlin.math.abs(Math.pow(x, 3.2) - x3 * (1.0 + (sx - 1.0) * 0.42)) < 0.004)
             assertTrue("x^3.6 drift at $x", kotlin.math.abs(Math.pow(x, 3.6) - x3 * (sx + (x - sx) * 0.20)) < 0.004)
             assertTrue("x^1.6 drift at $x", kotlin.math.abs(Math.pow(x, 1.6) - x * (sx + (x - sx) * 0.20)) < 0.005)
+            // Verify Silk Contours zero-cos peak matches pow16(0.5 + 0.5*cos(2*pi*x)) within <0.003.
+            val dE = 1.0 - kotlin.math.abs(x * 2.0 - 1.0)
+            val dE2 = dE * dE
+            val approxWave = (1.0 - dE2 * (2.4674 - dE2 * (2.0294 - 0.5620 * dE2))).coerceIn(0.0, 1.0)
+            val exactContour = Math.pow(0.5 + 0.5 * kotlin.math.cos(2.0 * Math.PI * x), 16.0)
+            val approxContour = Math.pow(approxWave, 16.0)
+            assertTrue(
+                "Silk Contours peak drift at $x: exact=$exactContour approx=$approxContour",
+                kotlin.math.abs(exactContour - approxContour) < 0.001
+            )
         }
     }
 

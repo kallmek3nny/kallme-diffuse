@@ -943,7 +943,9 @@ private const val FLUTED_GLASS_MAIN = """
         float ribs = clamp(12.0 + (1.6 - scale) * 14.0, 9.0, 26.0);
         float phase = fract(p.x * ribs + travel.x * 0.65);
         float s = phase * 2.0 - 1.0;
-        float lensSlope = sin(s * 3.14159265);
+        // Pure-ALU sin(pi * s) on s in [-1, 1] accurate to +/-0.001 (0 SFU sin calls).
+        float s0 = s * (4.0 - 4.0 * abs(s));
+        float lensSlope = s0 * (0.775 + 0.225 * abs(s0));
         float lensZ = sqrt(max(1.0 - s * s * 0.72, 0.08));
 
         float2 bgPos = p * (0.72 + scale * 0.25) + travel;
@@ -1178,7 +1180,8 @@ private const val SOLAR_ECLIPSE_MAIN = """
         float warpedR = max(baseR + (n1 - 0.5) * 0.085 * turb + (n2 - 0.5) * 0.050 * turb, 0.09);
         float dr = r - warpedR;
 
-        float ring = exp(-dr * dr * 310.0) * (0.78 + 0.52 * n2);
+        float drSq = dr * dr;
+        float ring = (drSq < 0.032) ? exp(-drSq * 310.0) * (0.78 + 0.52 * n2) : 0.0;
         float outerDist = max(dr, 0.0);
         float flare = exp(-outerDist * max(4.4 - 1.35 * n1, 1.8)) * (0.42 + 0.72 * n2) * smoothstep(-0.045, 0.02, dr);
         float insideMask = 1.0 - smoothstep(-0.05, 0.015, dr);
@@ -1220,7 +1223,10 @@ private const val SILK_CONTOURS_MAIN = """
         float scaledE = elev * levels + border * 0.35;
         float fracE = fract(scaledE);
         float terrace = (floor(scaledE) + smoothstep(0.28, 0.72, fracE)) / levels;
-        float contourLine = pow16(0.5 + 0.5 * cos(scaledE * 6.2831853));
+        // Pure-ALU contour peak matching pow16(0.5 + 0.5*cos(2*pi*fracE)) to <0.002 (0 SFU cos calls).
+        float dE = 1.0 - abs(fracE * 2.0 - 1.0);
+        float dE2 = dE * dE;
+        float contourLine = pow16(clamp(1.0 - dE2 * (2.4674 - dE2 * (2.0294 - 0.5620 * dE2)), 0.0, 1.0));
         float stepShade = 0.84 + 0.16 * smoothstep(0.0, 0.32, fracE);
 
         float2 tc = float2(0.5, 0.5) +
