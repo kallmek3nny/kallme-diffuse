@@ -79,6 +79,18 @@ object PaletteHistoryStore {
         }
     }
 
+    /** Drops non-pinned thumbnail bitmaps under system memory pressure while preserving text history. */
+    fun trimArtworkCache() {
+        synchronized(lock) {
+            val pinnedId = pinnedSnapshot?.id
+            val it = artCache.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                if (entry.key != pinnedId) it.remove()
+            }
+        }
+    }
+
     /**
      * Records a newly resolved track palette into history. Ignores placeholder waiting states and
      * flat neutral default palettes.

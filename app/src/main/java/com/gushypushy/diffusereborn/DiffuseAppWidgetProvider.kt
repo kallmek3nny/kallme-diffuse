@@ -33,6 +33,11 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
         private var cachedArtSource: Bitmap? = null
         private var cachedRoundedArt: Bitmap? = null
 
+        fun trimCache() {
+            cachedArtSource = null
+            cachedRoundedArt = null
+        }
+
         fun requestUpdate(context: Context) {
             val appCtx = context.applicationContext
             val manager = AppWidgetManager.getInstance(appCtx)

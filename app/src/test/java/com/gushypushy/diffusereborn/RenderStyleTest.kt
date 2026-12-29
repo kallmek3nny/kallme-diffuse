@@ -36,7 +36,8 @@ class RenderStyleTest {
         "uniform float3 colorRow0;",
         "uniform float3 colorRow1;",
         "uniform float3 colorRow2;",
-        "uniform float transitionMode;"
+        "uniform float transitionMode;",
+        "uniform float grain;"
     )
 
     private val forbiddenTokens = listOf(

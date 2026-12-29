@@ -42,6 +42,15 @@ class DiffuseWallpaperService : WallpaperService() {
         return DiffuseEngine()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            DiffuseFieldBuilder.trimCache()
+            PaletteHistoryStore.trimArtworkCache()
+            DiffuseAppWidgetProvider.trimCache()
+        }
+    }
+
     companion object {
         // Direct AGSL port of the original Diffuse `noise.frag` domain-warp.
         // Warps a pre-blurred album-art "field" with domain-warped fbm noise, exactly
@@ -359,6 +368,7 @@ class DiffuseWallpaperService : WallpaperService() {
             isAntiAlias = true
         }
         private var ogWarpFailed = false
+        private var lastFrameUsedAgsl = false
         private var ogShaderWidth = 0f
         private var ogShaderHeight = 0f
         private var shaderRenderNode: android.graphics.RenderNode? = null
@@ -1241,9 +1251,11 @@ class DiffuseWallpaperService : WallpaperService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated && !ogWarpFailed) {
                 try {
                     drawOgWarpShader(canvas, w, h, newField, prevField, fieldFade)
+                    lastFrameUsedAgsl = true
                     return
                 } catch (e: RuntimeException) {
                     ogWarpFailed = true
+                    lastFrameUsedAgsl = false
                     ogRuntimeShader = null
                     compiledStyle = null
                     ogBoundField = null
@@ -1253,6 +1265,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     android.util.Log.w("DiffuseWallpaper", "Using bitmap drift after shader failure for ${currentStyle.prefValue}", e)
                 }
             }
+            lastFrameUsedAgsl = false
             drawFieldBackground(canvas)
             val field = if (prevField != null) {
                 val blend = ensureOgBlendBitmap()
@@ -1359,7 +1372,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("offsetY", fluidOffsetY)
                 shader.setFloatUniform("contrast", fluidContrast)
                 RenderStyle.setStaticPrecomputedUniforms(
-                    shader, drawW, drawH, fluidStretch, ogColorMatrix3x3, currentTransitionStyle
+                    shader, drawW, drawH, fluidStretch, ogColorMatrix3x3, currentTransitionStyle, userGrainOpacity
                 )
                 if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
                 if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
@@ -1661,11 +1674,12 @@ class DiffuseWallpaperService : WallpaperService() {
                         }
                     }
 
-                    // Film grain + vignette are the only field-wide finishes this build keeps: they
-                    // are the two the original app's look actually depends on. The blob layer, dust
-                    // particles and rain overlays belonged to the retired Liquid/Fluid renderers and
-                    // are gone along with their settings.
-                    drawOgGrain(canvas, w, h)
+                    // On API 33+ AGSL shaders, organic film grain is folded directly into the single
+                    // fragment pass (zero extra GPU draw call / pipeline switch!). Only run the Canvas
+                    // point-grain pass on the legacy API < 33 fallback.
+                    if (!lastFrameUsedAgsl) {
+                        drawOgGrain(canvas, w, h)
+                    }
                     drawVignetteLayer(canvas)
 
                     if (isWidgetEnabled) {

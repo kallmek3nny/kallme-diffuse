@@ -543,13 +543,8 @@ class MainActivity : Activity() {
 
     private fun selectTab(index: Int, animate: Boolean) {
         val clamped = index.coerceIn(0, pageViews.lastIndex)
-        ensurePageInflated(clamped)
-        if (animate && clamped != activeTabIndex) {
-            TransitionManager.beginDelayedTransition(
-                mainContainer,
-                AutoTransition().setDuration(190L)
-            )
-        }
+        val changed = clamped != activeTabIndex
+        val targetPage = ensurePageInflated(clamped)
         activeTabIndex = clamped
         for ((i, tab) in tabViews.withIndex()) {
             val selected = i == clamped
@@ -578,6 +573,19 @@ class MainActivity : Activity() {
 
         for (i in pageViews.indices) {
             pageViews[i]?.visibility = if (i == clamped) View.VISIBLE else View.GONE
+        }
+        // Lightweight GPU-only page reveal (alpha + subtle rise) avoids AutoTransition's full-tree
+        // layout capture jank when switching tabs on 120 Hz displays.
+        if (animate && changed && targetPage != null) {
+            targetPage.animate().cancel()
+            targetPage.alpha = 0f
+            targetPage.translationY = dp(8).toFloat()
+            targetPage.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(175L)
+                .setInterpolator(tabEase)
+                .start()
         }
         syncShowcasePlayback()
     }
@@ -653,6 +661,16 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.btnExpandPreview)?.let {
             attachGlassPressSpring(it)
             it.setOnClickListener(openPeek)
+        }
+        attachGlassPressSpring(previewHintView)
+        previewHintView.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (activeTabIndex == 1) {
+                enterFullscreenPeek()
+            } else {
+                previewShowcase.triggerPulse(1.0f)
+                previewView.triggerPulse(0.75f)
+            }
         }
         findViewById<View>(R.id.btnBottomPeek)?.setOnClickListener(openPeek)
         findViewById<View>(R.id.fullscreenTapSurface)?.let { surface ->
@@ -1829,6 +1847,14 @@ class MainActivity : Activity() {
         previewShowcase.onPause()
         previewView.onPause()
         super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            DiffusePreviewView.trimTransientCaches()
+            DiffuseFieldBuilder.trimCache()
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

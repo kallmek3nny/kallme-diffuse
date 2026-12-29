@@ -38,10 +38,10 @@ class DiffusePreviewView @JvmOverloads constructor(
     Choreographer.FrameCallback,
     SharedPreferences.OnSharedPreferenceChangeListener {
 
-    private companion object {
-        const val PREVIEW_FIELD_PX = 256
-        const val OG_SPEED_PLAYING = 0.22f
-        const val OG_TIME_WRAP = 10000f
+    internal companion object {
+        private const val PREVIEW_FIELD_PX = 256
+        private const val OG_SPEED_PLAYING = 0.22f
+        private const val OG_TIME_WRAP = 10000f
         private val SOFT_BACKDROP_KEYS = setOf(
             RenderStyle.PREF_KEY, "og_speed", "og_strength", "og_transition",
             "beat", "sat", "bright", "hue_shift"
@@ -91,6 +91,12 @@ class DiffusePreviewView @JvmOverloads constructor(
             cachedIdleField = built
             cachedIdleColors = colors
             return built
+        }
+
+        fun trimTransientCaches() {
+            prevArtField = null
+            cachedIdleField = null
+            cachedIdleColors = emptyList()
         }
     }
 
@@ -162,6 +168,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var fluidOffsetX = 0f
     private var fluidOffsetY = 0f
     private var fluidContrast = 1f
+    private var userGrainOpacity = 0.22f
     private var fluidTravelX = 1f
     private var fluidTravelY = 0f
 
@@ -333,6 +340,7 @@ class DiffusePreviewView @JvmOverloads constructor(
         fluidOffsetX = (prefs.getIntCompat("fluid_offset_x", 50) - 50) / 100f
         fluidOffsetY = (prefs.getIntCompat("fluid_offset_y", 50) - 50) / 100f
         fluidContrast = prefs.getIntCompat("fluid_contrast", 50) / 50f
+        userGrainOpacity = prefs.getIntCompat("grain", 22).toFloat() / 100f
         fluidTravelX = cos(fluidDirection)
         fluidTravelY = sin(fluidDirection)
         uniformsDirty = true
@@ -544,7 +552,7 @@ class DiffusePreviewView @JvmOverloads constructor(
             shader.setFloatUniform("offsetY", fluidOffsetY)
             shader.setFloatUniform("contrast", fluidContrast)
             RenderStyle.setStaticPrecomputedUniforms(
-                shader, drawW, drawH, fluidStretch, colorMatrix3x3, currentTransitionStyle
+                shader, drawW, drawH, fluidStretch, colorMatrix3x3, currentTransitionStyle, userGrainOpacity
             )
             if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
             if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)

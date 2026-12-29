@@ -356,7 +356,8 @@ enum class RenderStyle(
             h: Float,
             stretch: Float,
             colorMatrix3x3: FloatArray?,
-            transitionStyle: TransitionStyle = TransitionStyle.CROSSFADE
+            transitionStyle: TransitionStyle = TransitionStyle.CROSSFADE,
+            grainStrength: Float = 0.22f
         ) {
             val minDim = min(w, h).coerceAtLeast(1f)
             val s = stretch.coerceAtLeast(0.05f)
@@ -367,6 +368,7 @@ enum class RenderStyle(
             shader.setFloatUniform("animB", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("animC", 0f, 1f, 0f, 1f)
             shader.setFloatUniform("transitionMode", transitionStyle.shaderMode)
+            shader.setFloatUniform("grain", grainStrength.coerceIn(0f, 1f))
             if (colorMatrix3x3 != null && colorMatrix3x3.size >= 9) {
                 shader.setFloatUniform("hasColorTune", 1f)
                 shader.setFloatUniform("colorRow0", colorMatrix3x3[0], colorMatrix3x3[1], colorMatrix3x3[2])
@@ -452,6 +454,7 @@ private const val OG_DIFFUSE_AGSL = """
     uniform float3 colorRow1;
     uniform float3 colorRow2;
     uniform float transitionMode;
+    uniform float grain;
 
     // Exact-integer 4-corner SIMD polynomial hash + C2 quintic interpolation:
     // Adjacent cells evaluate the exact same bitwise integer coordinates for shared corners,
@@ -548,8 +551,9 @@ private const val OG_DIFFUSE_AGSL = """
             col = mix(prev, col, half(computeTransitionWeight(fragCoord)));
         }
 
-        float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
-        half d = half((n - 0.5) / 255.0);
+        float2 gCoord = grain > 0.01 ? fragCoord + float2(fract(timeScaled * 7.13) * 31.0, fract(timeScaled * 5.71) * 29.0) : fragCoord;
+        float n = fract(52.9829189 * fract(dot(gCoord, float2(0.06711056, 0.00583715))));
+        half d = half((n - 0.5) * (1.0 / 255.0 + grain * 0.032));
         half3 outRgb = clamp((col.rgb - half(0.5)) * half(contrast) + half(0.5), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
         if (hasColorTune > 0.5) {
             outRgb = half3(
@@ -594,6 +598,7 @@ private const val SHARED_HEADER = """
     uniform float3 colorRow1;
     uniform float3 colorRow2;
     uniform float transitionMode;
+    uniform float grain;
 
     // Trig-free FMA polynomial hash avoids SFU sin() stalls on mobile GPUs while keeping
     // identical smooth FBM value-noise distribution across all 9 new styles.
@@ -727,8 +732,9 @@ private const val SHARED_HEADER = """
     }
 
     half4 finishColor(half3 rgb, float2 fragCoord) {
-        float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
-        half d = half((n - 0.5) / 255.0);
+        float2 gCoord = grain > 0.01 ? fragCoord + float2(fract(timeScaled * 7.13) * 31.0, fract(timeScaled * 5.71) * 29.0) : fragCoord;
+        float n = fract(52.9829189 * fract(dot(gCoord, float2(0.06711056, 0.00583715))));
+        half d = half((n - 0.5) * (1.0 / 255.0 + grain * 0.032));
         half3 outRgb = clamp((rgb - half(0.5)) * half(contrast) + half(0.5), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
         if (hasColorTune > 0.5) {
             outRgb = half3(
@@ -1137,8 +1143,10 @@ private const val SOLAR_ECLIPSE_MAIN = """
         float turb = max(turbulence, 0.0);
 
         float2 ep = p - float2(offsetX * 0.35, offsetY * 0.35);
-        float r = length(ep);
-        float2 dir = ep / max(r, 0.0001);
+        float rSq = dot(ep, ep);
+        float invR = inversesqrt(max(rSq, 1e-8));
+        float r = rSq * invR;
+        float2 dir = ep * invR;
 
         float2 cCoord = dir * (1.75 + 0.75 * turb) + travel * 0.45;
         float n1 = clamp(fbm(cCoord + float2(t * 0.24, clockCos * 0.45)), 0.0, 1.2);
@@ -1162,9 +1170,11 @@ private const val SOLAR_ECLIPSE_MAIN = """
         half3 rimTint = mix(coronaCol, half3(1.0, 0.98, 0.95), half(0.44));
         col = screenBlend(col, rimTint * half(ring * (0.92 + border * 0.65)));
 
-        half innerGlow = half(exp(-max(-dr, 0.0) * 18.0) * 0.22);
-        half3 umbraCol = nebulaCol * half(0.07) + coronaCol * innerGlow;
-        col = mix(col, umbraCol, half(insideMask * 0.90));
+        if (insideMask > 0.005) {
+            half innerGlow = half(exp(-max(-dr, 0.0) * 18.0) * 0.22);
+            half3 umbraCol = nebulaCol * half(0.07) + coronaCol * innerGlow;
+            col = mix(col, umbraCol, half(insideMask * 0.90));
+        }
         return finishColor(col, fragCoord);
     }
 """
