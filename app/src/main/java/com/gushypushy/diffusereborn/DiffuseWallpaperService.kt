@@ -611,6 +611,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private var effectiveFps = 60f
         private var frameIntervalNs = (1_000_000_000L / TARGET_FPS).toLong()
         private var appliedFrameRate = 0f
+        private var slowDriftCapActive = false
         private var pausedIdleSec = 0f
         private var staticFrameDrawn = false
         private val slowMotionFactor = 0.25f
@@ -1185,8 +1186,14 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
                 return min(capped, pausedCap)
             }
-            // Dreamy/slow drift while playing without active beat pulse looks identical at 30 fps.
-            if (ogSpeedEased < 0.075f) return min(capped, 30f)
+            // Dreamy/slow drift while playing without active beat pulse looks identical at 30 fps;
+            // hysteresis (0.072 down / 0.095 up) prevents LTPO 30<->60 Hz ping-ponging under adaptive tempo.
+            if (slowDriftCapActive) {
+                if (ogSpeedEased > 0.095f) slowDriftCapActive = false
+            } else if (ogSpeedEased < 0.072f) {
+                slowDriftCapActive = true
+            }
+            if (slowDriftCapActive) return min(capped, 30f)
             return capped
         }
 

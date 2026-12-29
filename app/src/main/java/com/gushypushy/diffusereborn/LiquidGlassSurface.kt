@@ -43,6 +43,10 @@ internal class LiquidGlassPainter(
     private var shaderFailed = false
     private var touchX = 0f
     private var touchY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var touchScrolling = false
+    private val touchSlop = android.view.ViewConfiguration.get(host.context).scaledTouchSlop.toFloat()
     private var touchAlpha = 0f
     private var touchAnimator: ValueAnimator? = null
     private var accentColor: Int = Color.rgb(175, 212, 255)
@@ -61,17 +65,30 @@ internal class LiquidGlassPainter(
         if (event == null) return
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
                 touchX = event.x
                 touchY = event.y
+                touchScrolling = false
                 animateTouch(1f, 120L)
             }
             MotionEvent.ACTION_MOVE -> {
+                if (touchScrolling) return
+                val dy = kotlin.math.abs(event.y - downY)
+                if (dy > touchSlop) {
+                    // Yield immediately when the user starts scrolling so giant glass cards never
+                    // invalidate full-screen AGSL shaders mid-scroll.
+                    touchScrolling = true
+                    if (touchAlpha > 0.01f) animateTouch(0f, 160L)
+                    return
+                }
                 touchX = event.x
                 touchY = event.y
                 if (touchAlpha > 0.01f) host.invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                animateTouch(0f, 300L)
+                touchScrolling = false
+                if (touchAlpha > 0.001f) animateTouch(0f, 260L)
             }
         }
     }
@@ -221,7 +238,8 @@ internal class LiquidGlassPainter(
                     return half4(0.0, 0.0, 0.0, 0.0);
                 }
 
-                float2 uv = fragCoord / max(resolution, float2(1.0, 1.0));
+                float2 invRes = 1.0 / max(resolution, float2(1.0, 1.0));
+                float2 uv = fragCoord * invRes;
 
                 half3 tint = half3(0.06, 0.08, 0.13);
                 half baseAlpha = half(glassDarkness + 0.06 * (1.0 - uv.y));
@@ -235,7 +253,7 @@ internal class LiquidGlassPainter(
                 float bevel = 1.0 / (1.0 + edgeDist * 0.52);
                 float fineRim = 1.0 - smoothstep(0.0, 2.2, edgeDist);
 
-                float2 nDir = p / max(length(p), 1.0);
+                float2 nDir = p * inversesqrt(max(dot(p, p), 1.0));
                 float topLeftLight = clamp(dot(-nDir, float2(0.55, 0.83)) * 0.5 + 0.5, 0.0, 1.0);
                 float bottomBounce = clamp(dot(nDir, float2(0.45, 0.89)) * 0.5 + 0.5, 0.0, 1.0);
 

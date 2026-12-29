@@ -73,6 +73,18 @@ class LiquidGlassSwitch @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
+    private val thumbColors = IntArray(3)
+    private val thumbStops = floatArrayOf(0f, 0.65f, 1f)
+    private var cachedW = 0f
+    private var cachedH = 0f
+    private var cachedT = Float.NaN
+    private var cachedPress = Float.NaN
+    private var cachedAccent = 0
+    private var cachedTrackFillShader: Shader? = null
+    private var cachedSheenShader: Shader? = null
+    private var cachedGlowShader: Shader? = null
+    private var cachedTrackRimShader: Shader? = null
+    private var cachedThumbShader: Shader? = null
 
     init {
         isClickable = true
@@ -216,31 +228,6 @@ class LiquidGlassSwitch @JvmOverloads constructor(
         trackRect.set(pad, pad, w - pad, h - pad)
         val trackR = (h - pad * 2f) * 0.5f
 
-        // 1. Track fill: smoked translucent glass (OFF) -> backlit luminous album-tinted glass (ON)
-        val offTop = Color.argb(48, 255, 255, 255)
-        val offBot = Color.argb(24, 255, 255, 255)
-        val onTop = blendColor(Color.argb(165, 255, 255, 255), withAlpha(accentColor, 185), 0.52f)
-        val onBot = blendColor(Color.argb(108, 230, 242, 255), withAlpha(accentColor, 145), 0.62f)
-        trackPaint.shader = LinearGradient(
-            0f, trackRect.top, 0f, trackRect.bottom,
-            blendColor(offTop, onTop, t),
-            blendColor(offBot, onBot, t),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(trackRect, trackR, trackR, trackPaint)
-
-        // 2. Upper curved optical meniscus reflection inside track
-        sheenRect.set(trackRect.left + density, trackRect.top + density, trackRect.right - density, trackRect.top + h * 0.48f)
-        trackPaint.shader = LinearGradient(
-            0f, sheenRect.top, 0f, sheenRect.bottom,
-            Color.argb((42 + t * 38f).toInt(), 255, 255, 255),
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(sheenRect, trackR, trackR, trackPaint)
-        trackPaint.shader = null
-
-        // 3. Thumb geometry with signature Liquid Glass droplet stretch during slide / press
         val baseThumbSize = h - 7f * density
         val motionStretch = sin(t * PI).toFloat().coerceIn(0f, 1f)
         val stretchFactor = (motionStretch * 0.36f + pressAmount * 0.18f).coerceAtMost(0.42f)
@@ -253,16 +240,77 @@ class LiquidGlassSwitch @JvmOverloads constructor(
         val thumbCy = h * 0.5f
         val thumbR = thumbH * 0.5f
 
-        // 4. Soft backlit radial caustic pool clipped cleanly inside the rounded glass pill
-        if (t > 0.02f) {
-            glowPaint.shader = RadialGradient(
-                thumbCx, thumbCy, h * 0.72f,
-                Color.argb((t * 105f).toInt().coerceIn(0, 120), 255, 255, 255),
+        sheenRect.set(trackRect.left + density, trackRect.top + density, trackRect.right - density, trackRect.top + h * 0.48f)
+
+        val shadersDirty = w != cachedW || h != cachedH || t != cachedT || pressAmount != cachedPress || accentColor != cachedAccent
+        if (shadersDirty) {
+            cachedW = w
+            cachedH = h
+            cachedT = t
+            cachedPress = pressAmount
+            cachedAccent = accentColor
+
+            val offTop = Color.argb(48, 255, 255, 255)
+            val offBot = Color.argb(24, 255, 255, 255)
+            val onTop = blendColor(Color.argb(165, 255, 255, 255), withAlpha(accentColor, 185), 0.52f)
+            val onBot = blendColor(Color.argb(108, 230, 242, 255), withAlpha(accentColor, 145), 0.62f)
+            cachedTrackFillShader = LinearGradient(
+                0f, trackRect.top, 0f, trackRect.bottom,
+                blendColor(offTop, onTop, t),
+                blendColor(offBot, onBot, t),
+                Shader.TileMode.CLAMP
+            )
+            cachedSheenShader = LinearGradient(
+                0f, sheenRect.top, 0f, sheenRect.bottom,
+                Color.argb((42 + t * 38f).toInt(), 255, 255, 255),
                 Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+            cachedGlowShader = if (t > 0.02f) {
+                RadialGradient(
+                    thumbCx, thumbCy, h * 0.72f,
+                    Color.argb((t * 105f).toInt().coerceIn(0, 120), 255, 255, 255),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                null
+            }
+            cachedTrackRimShader = LinearGradient(
+                0f, trackRect.top, 0f, trackRect.bottom,
+                Color.argb((84 + t * 126f).toInt().coerceIn(0, 220), 255, 255, 255),
+                Color.argb((30 + t * 65f).toInt().coerceIn(0, 110), 255, 255, 255),
+                Shader.TileMode.CLAMP
+            )
+            val glassClarity = (motionStretch * 0.35f + pressAmount * 0.16f).coerceIn(0f, 0.42f)
+            val coreAlpha = ((220 + t * 35f) * (1f - glassClarity * 0.55f)).toInt().coerceIn(135, 255)
+            thumbColors[0] = Color.argb(coreAlpha, 255, 255, 255)
+            thumbColors[1] = Color.argb((coreAlpha * 0.94f).toInt(), 236, 243, 252)
+            thumbColors[2] = Color.argb((coreAlpha * 0.86f).toInt(), 210, 224, 240)
+            cachedThumbShader = RadialGradient(
+                thumbCx - thumbW * 0.18f,
+                thumbCy - thumbH * 0.22f,
+                thumbW * 0.78f,
+                thumbColors,
+                thumbStops,
                 Shader.TileMode.CLAMP
             )
             trackClipPath.reset()
             trackClipPath.addRoundRect(trackRect, trackR, trackR, Path.Direction.CW)
+        }
+
+        // 1. Track fill: smoked translucent glass (OFF) -> backlit luminous album-tinted glass (ON)
+        trackPaint.shader = cachedTrackFillShader
+        canvas.drawRoundRect(trackRect, trackR, trackR, trackPaint)
+
+        // 2. Upper curved optical meniscus reflection inside track
+        trackPaint.shader = cachedSheenShader
+        canvas.drawRoundRect(sheenRect, trackR, trackR, trackPaint)
+        trackPaint.shader = null
+
+        // 4. Soft backlit radial caustic pool clipped cleanly inside the rounded glass pill
+        if (cachedGlowShader != null) {
+            glowPaint.shader = cachedGlowShader
             canvas.save()
             canvas.clipPath(trackClipPath)
             canvas.drawCircle(thumbCx, thumbCy, h * 0.72f, glowPaint)
@@ -272,12 +320,7 @@ class LiquidGlassSwitch @JvmOverloads constructor(
 
         // 5. Crisp directional optical track rim
         trackStrokePaint.strokeWidth = 1f * density
-        trackStrokePaint.shader = LinearGradient(
-            0f, trackRect.top, 0f, trackRect.bottom,
-            Color.argb((84 + t * 126f).toInt().coerceIn(0, 220), 255, 255, 255),
-            Color.argb((30 + t * 65f).toInt().coerceIn(0, 110), 255, 255, 255),
-            Shader.TileMode.CLAMP
-        )
+        trackStrokePaint.shader = cachedTrackRimShader
         canvas.drawRoundRect(trackRect, trackR, trackR, trackStrokePaint)
         trackStrokePaint.shader = null
 
@@ -297,20 +340,7 @@ class LiquidGlassSwitch @JvmOverloads constructor(
             thumbCx + thumbW * 0.5f,
             thumbCy + thumbH * 0.5f
         )
-        val glassClarity = (motionStretch * 0.35f + pressAmount * 0.16f).coerceIn(0f, 0.42f)
-        val coreAlpha = ((220 + t * 35f) * (1f - glassClarity * 0.55f)).toInt().coerceIn(135, 255)
-        thumbPaint.shader = RadialGradient(
-            thumbCx - thumbW * 0.18f,
-            thumbCy - thumbH * 0.22f,
-            thumbW * 0.78f,
-            intArrayOf(
-                Color.argb(coreAlpha, 255, 255, 255),
-                Color.argb((coreAlpha * 0.94f).toInt(), 236, 243, 252),
-                Color.argb((coreAlpha * 0.86f).toInt(), 210, 224, 240)
-            ),
-            floatArrayOf(0f, 0.65f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        thumbPaint.shader = cachedThumbShader
         canvas.drawRoundRect(thumbRect, thumbR, thumbR, thumbPaint)
         thumbPaint.shader = null
 

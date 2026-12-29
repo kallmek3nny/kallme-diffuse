@@ -265,12 +265,14 @@ class MainActivity : Activity() {
         albumArtHalo = findViewById(R.id.albumArtHalo)
         PaletteHistoryStore.ensureLoaded(this)
 
-        // Render the blurred ambient backdrop directly from the 256px RGBA_F16 Kawase field at
-        // 20 fps (zero 50MB RenderEffect blur pyramid!), while previewShowcase runs the razor-sharp
-        // AGSL shader at 45 fps and Full-Screen Peek flips to full-screen 60 fps sharp AGSL.
+        // Lock both preview surfaces to exact 120 Hz LTPO divisors:
+        // - Ambient Kawase backdrop at 12 fps (120/10): sub-pixel smooth, cuts full-screen Settings
+        //   overdraw & Liquid Glass card re-compositing by 40% vs 20 fps.
+        // - Hero Showcase lens at 40 fps (120/3): eliminates 45 fps uneven VSync judder while
+        //   Full-Screen Peek switches smoothly to sharp 60 fps AGSL.
         previewView.backdropSoftMode = true
-        previewView.maxFps = 20f
-        previewShowcase.maxFps = 45f
+        previewView.maxFps = 12f
+        previewShowcase.maxFps = 40f
 
         collectLiquidGlassViews(findViewById(R.id.rootFrame))
         installWindowInsets()
@@ -577,7 +579,7 @@ class MainActivity : Activity() {
     private fun exitFullscreenPeek() {
         if (!isFullscreenPeek) return
         isFullscreenPeek = false
-        previewView.maxFps = 20f
+        previewView.maxFps = 12f
         applyBackdropBlur(true)
         fullscreenPeekOverlay.animate().alpha(0f).setDuration(180L).withEndAction {
             if (!isFullscreenPeek) fullscreenPeekOverlay.visibility = View.GONE
@@ -989,11 +991,16 @@ class MainActivity : Activity() {
                     showToast("${setting.label} reset")
                 }
             }
+            var lastTrackedProgress = current
             seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     value.text = setting.format(progress)
                     styleSliderValuePill(value, progress, setting.defaultValue)
                     if (fromUser) {
+                        if (progress == setting.defaultValue && lastTrackedProgress != setting.defaultValue) {
+                            seek.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        lastTrackedProgress = progress
                         prefs.edit().putInt(setting.key, progress).apply()
                         if (activeMoodLabel != null) setActiveMoodChip(null)
                         if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
@@ -1001,6 +1008,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    lastTrackedProgress = seek.progress
                     value.setTextColor(0xFFFFFFFF.toInt())
                     value.animate().scaleX(1.10f).scaleY(1.10f).setDuration(110L).start()
                 }

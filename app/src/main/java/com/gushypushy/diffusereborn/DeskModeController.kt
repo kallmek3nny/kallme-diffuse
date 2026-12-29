@@ -78,7 +78,7 @@ internal class DeskModeController(
             if (!started) return
             refreshState()
             applyBurnInShift()
-            handler.postDelayed(this, 4000L)
+            handler.postDelayed(this, 15_000L)
         }
     }
 
@@ -115,7 +115,7 @@ internal class DeskModeController(
         refreshState()
         refreshBatteryNow()
         handler.removeCallbacks(periodicRefresh)
-        handler.postDelayed(periodicRefresh, 4000L)
+        handler.postDelayed(periodicRefresh, 15_000L)
     }
 
     fun stop() {
@@ -218,12 +218,13 @@ internal class DeskModeController(
 
     private fun applyBurnInShift() {
         burnInTick++
-        // Gentle ±8dp Lissajous drift protects OLED pixels during long charging sessions.
-        val phase = burnInTick * 0.35f
+        // Gentle ±8dp Lissajous drift every 15s protects OLED pixels during overnight charging
+        // without keeping 120 Hz UI property animators running continuously.
+        val phase = burnInTick * 0.42f
         val dx = sin(phase) * dp(8)
         val dy = cos(phase * 0.63f) * dp(7)
-        clockCluster.animate().translationX(dx).translationY(dy).setDuration(2200L).start()
-        nowPlayingCard.animate().translationX(-dx * 0.45f).translationY(-dy * 0.35f).setDuration(2200L).start()
+        clockCluster.animate().translationX(dx).translationY(dy).setDuration(800L).start()
+        nowPlayingCard.animate().translationX(-dx * 0.45f).translationY(-dy * 0.35f).setDuration(800L).start()
     }
 
     private fun refreshBatteryNow() {

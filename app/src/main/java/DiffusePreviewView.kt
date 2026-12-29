@@ -115,7 +115,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var lastDrawTimeNs = 0L
     var maxFps: Float = 60f
         set(value) {
-            field = value.coerceIn(15f, 60f)
+            field = value.coerceIn(10f, 60f)
             frameIntervalNs = (1_000_000_000L / field).toLong()
         }
     /**
@@ -537,9 +537,9 @@ class DiffusePreviewView @JvmOverloads constructor(
         }
 
         val renderScale = currentStyle.renderScale
-        val useScaledLayer = renderScale < 0.99f && w >= 480f && h >= 480f
-        val targetW = if (useScaledLayer) ((w * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else w.toInt()
-        val targetH = if (useScaledLayer) ((h * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else h.toInt()
+        val useScaledLayer = renderScale < 0.99f && maxOf(w, h) >= 480f && minOf(w, h) >= 240f
+        val targetW = if (useScaledLayer) ((w * renderScale).toInt() and 1.inv()).coerceAtLeast(220) else w.toInt()
+        val targetH = if (useScaledLayer) ((h * renderScale).toInt() and 1.inv()).coerceAtLeast(180) else h.toInt()
         val drawW = targetW.toFloat()
         val drawH = targetH.toFloat()
 

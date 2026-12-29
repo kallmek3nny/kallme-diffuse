@@ -143,21 +143,23 @@ class MusicListenerService : NotificationListenerService() {
 
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             if (!isAnyConsumerVisible()) return
-            checkMediaSession()
+            checkMediaSession(forceArtCheck = true)
         }
     }
 
     private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener {
         if (!isAnyConsumerVisible()) return@OnActiveSessionsChangedListener
-        checkMediaSession()
+        checkMediaSession(forceArtCheck = true)
     }
 
     private val pollRunner = object : Runnable {
         override fun run() {
             if (!isAnyConsumerVisible()) return
-            if (!checkMediaSession()) checkActiveNotifications()
-            // Event callbacks handle instant track/play changes; polling is only a light safety net.
-            handler.postDelayed(this, 4000L)
+            if (!checkMediaSession(forceArtCheck = false)) checkActiveNotifications()
+            // Live MediaController callbacks deliver instant track/play changes; only poll at 15s
+            // while a controller is attached, falling back to 4s when waiting for a session.
+            val intervalMs = if (trackedController != null) 15_000L else 4_000L
+            handler.postDelayed(this, intervalMs)
         }
     }
 
@@ -342,7 +344,7 @@ class MusicListenerService : NotificationListenerService() {
         }
     }
 
-    private fun checkMediaSession(): Boolean {
+    private fun checkMediaSession(forceArtCheck: Boolean = false): Boolean {
         try {
             val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val component = ComponentName(this, MusicListenerService::class.java)
@@ -371,6 +373,11 @@ class MusicListenerService : NotificationListenerService() {
                         currentAlbum = album
                         currentIsPlaying = isPlaying
                         notifyMetadataChangedIfNeeded()
+                        // Skip heavy Binder Bitmap unparceling on periodic safety polls when the
+                        // active track and decoded cover art are already up to date.
+                        if (!forceArtCheck && trackKey() == lastProcessedTrack && currentAlbumArt?.isRecycled == false) {
+                            return true
+                        }
                     }
 
                     val bitmap = try {

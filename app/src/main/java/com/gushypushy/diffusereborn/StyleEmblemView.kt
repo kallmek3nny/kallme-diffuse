@@ -38,6 +38,7 @@ internal class StyleEmblemView(
     private var selectedState = false
     private var cachedW = 0f
     private var cachedH = 0f
+    private var motifShaders: Array<Shader>? = null
 
     fun setActive(active: Boolean) {
         if (selectedState == active) return
@@ -60,6 +61,43 @@ internal class StyleEmblemView(
             withAlpha(style.swatchEnd, 46),
             Shader.TileMode.CLAMP
         )
+        val cx = cachedW * 0.5f
+        val cy = cachedH * 0.5f
+        motifShaders = when (style) {
+            RenderStyle.OG_DIFFUSE -> arrayOf(
+                RadialGradient(
+                    cachedW * 0.34f, cachedH * 0.36f, cachedW * 0.46f,
+                    withAlpha(style.swatchStart, 235), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                ),
+                RadialGradient(
+                    cachedW * 0.68f, cachedH * 0.66f, cachedW * 0.46f,
+                    withAlpha(style.swatchEnd, 225), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+            )
+            RenderStyle.MESH_AURA -> arrayOf(
+                RadialGradient(cachedW * 0.24f, cachedH * 0.28f, cachedW * 0.44f, withAlpha(style.swatchStart, 210), Color.TRANSPARENT, Shader.TileMode.CLAMP),
+                RadialGradient(cachedW * 0.76f, cachedH * 0.30f, cachedW * 0.44f, withAlpha(style.swatchEnd, 210), Color.TRANSPARENT, Shader.TileMode.CLAMP),
+                RadialGradient(cachedW * 0.32f, cachedH * 0.78f, cachedW * 0.44f, withAlpha(0xFFFFD07B.toInt(), 210), Color.TRANSPARENT, Shader.TileMode.CLAMP),
+                RadialGradient(cachedW * 0.74f, cachedH * 0.74f, cachedW * 0.44f, withAlpha(0xFFA28CFF.toInt(), 210), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            )
+            RenderStyle.LIQUID_GLASS -> arrayOf(
+                RadialGradient(
+                    cx, cy, cachedW * 0.38f,
+                    intArrayOf(withAlpha(Color.WHITE, 90), withAlpha(style.swatchStart, 180), withAlpha(style.swatchEnd, 40)),
+                    floatArrayOf(0f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            )
+            RenderStyle.SOLAR_ECLIPSE -> arrayOf(
+                RadialGradient(
+                    cx, cy, cachedW * 0.44f,
+                    intArrayOf(0xFF070910.toInt(), 0xFF070910.toInt(), withAlpha(style.swatchStart, 250), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.52f, 0.66f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            )
+            else -> null
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -79,49 +117,39 @@ internal class StyleEmblemView(
 
         when (style) {
             RenderStyle.OG_DIFFUSE -> {
-                motifPaint.style = Paint.Style.FILL
-                motifPaint.shader = RadialGradient(
-                    w * 0.34f, h * 0.36f, w * 0.46f,
-                    withAlpha(style.swatchStart, 235), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(w * 0.34f, h * 0.36f, w * 0.46f, motifPaint)
-                motifPaint.shader = RadialGradient(
-                    w * 0.68f, h * 0.66f, w * 0.46f,
-                    withAlpha(style.swatchEnd, 225), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(w * 0.68f, h * 0.66f, w * 0.46f, motifPaint)
-                motifPaint.shader = null
+                val shaders = motifShaders
+                if (shaders != null && shaders.size >= 2) {
+                    motifPaint.style = Paint.Style.FILL
+                    motifPaint.shader = shaders[0]
+                    canvas.drawCircle(w * 0.34f, h * 0.36f, w * 0.46f, motifPaint)
+                    motifPaint.shader = shaders[1]
+                    canvas.drawCircle(w * 0.68f, h * 0.66f, w * 0.46f, motifPaint)
+                    motifPaint.shader = null
+                }
             }
             RenderStyle.MESH_AURA -> {
-                motifPaint.style = Paint.Style.FILL
-                val pts = arrayOf(
-                    floatArrayOf(0.24f, 0.28f),
-                    floatArrayOf(0.76f, 0.30f),
-                    floatArrayOf(0.32f, 0.78f),
-                    floatArrayOf(0.74f, 0.74f)
-                )
-                val cols = intArrayOf(style.swatchStart, style.swatchEnd, 0xFFFFD07B.toInt(), 0xFFA28CFF.toInt())
-                for (i in pts.indices) {
-                    val px = w * pts[i][0]
-                    val py = h * pts[i][1]
-                    motifPaint.shader = RadialGradient(
-                        px, py, w * 0.44f,
-                        withAlpha(cols[i], 210), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
-                    canvas.drawCircle(px, py, w * 0.44f, motifPaint)
+                val shaders = motifShaders
+                if (shaders != null && shaders.size >= 4) {
+                    motifPaint.style = Paint.Style.FILL
+                    motifPaint.shader = shaders[0]
+                    canvas.drawCircle(w * 0.24f, h * 0.28f, w * 0.44f, motifPaint)
+                    motifPaint.shader = shaders[1]
+                    canvas.drawCircle(w * 0.76f, h * 0.30f, w * 0.44f, motifPaint)
+                    motifPaint.shader = shaders[2]
+                    canvas.drawCircle(w * 0.32f, h * 0.78f, w * 0.44f, motifPaint)
+                    motifPaint.shader = shaders[3]
+                    canvas.drawCircle(w * 0.74f, h * 0.74f, w * 0.44f, motifPaint)
+                    motifPaint.shader = null
                 }
-                motifPaint.shader = null
             }
             RenderStyle.LIQUID_GLASS -> {
-                motifPaint.style = Paint.Style.FILL
-                motifPaint.shader = RadialGradient(
-                    cx, cy, w * 0.38f,
-                    intArrayOf(withAlpha(Color.WHITE, 90), withAlpha(style.swatchStart, 180), withAlpha(style.swatchEnd, 40)),
-                    floatArrayOf(0f, 0.62f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(cx, cy, w * 0.36f, motifPaint)
-                motifPaint.shader = null
+                val shaders = motifShaders
+                if (shaders != null && shaders.isNotEmpty()) {
+                    motifPaint.style = Paint.Style.FILL
+                    motifPaint.shader = shaders[0]
+                    canvas.drawCircle(cx, cy, w * 0.36f, motifPaint)
+                    motifPaint.shader = null
+                }
 
                 accentPaint.style = Paint.Style.STROKE
                 accentPaint.strokeWidth = w * 0.08f
@@ -190,15 +218,13 @@ internal class StyleEmblemView(
                 canvas.drawCircle(w * 0.36f, h * 0.68f, w * 0.18f, motifPaint)
             }
             RenderStyle.SOLAR_ECLIPSE -> {
-                motifPaint.style = Paint.Style.FILL
-                motifPaint.shader = RadialGradient(
-                    cx, cy, w * 0.44f,
-                    intArrayOf(0xFF070910.toInt(), 0xFF070910.toInt(), withAlpha(style.swatchStart, 250), Color.TRANSPARENT),
-                    floatArrayOf(0f, 0.52f, 0.66f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(cx, cy, w * 0.44f, motifPaint)
-                motifPaint.shader = null
+                val shaders = motifShaders
+                if (shaders != null && shaders.isNotEmpty()) {
+                    motifPaint.style = Paint.Style.FILL
+                    motifPaint.shader = shaders[0]
+                    canvas.drawCircle(cx, cy, w * 0.44f, motifPaint)
+                    motifPaint.shader = null
+                }
             }
             RenderStyle.SILK_CONTOURS -> {
                 motifPaint.style = Paint.Style.STROKE
