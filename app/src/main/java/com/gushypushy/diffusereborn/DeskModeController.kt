@@ -242,6 +242,9 @@ internal class DeskModeController(
         prefs.edit().putString(RenderStyle.PREF_KEY, next.prefValue).apply()
         DiffuseAppWidgetProvider.requestUpdate(context)
         previewView.triggerPulse(0.8f)
+        styleBadge.animate().cancel()
+        styleBadge.alpha = 0.50f
+        styleBadge.animate().alpha(1f).setDuration(190L).start()
         refreshState()
     }
 
@@ -261,7 +264,7 @@ internal class DeskModeController(
         val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         val charging = bm?.isCharging == true
         if (pct in 0..100) {
-            batteryPill.text = if (charging) "CHARGING · $pct%" else "DESK STAND · $pct%"
+            batteryPill.text = if (charging) "⚡ CHARGING · $pct%" else "DESK STAND · $pct%"
         } else {
             batteryPill.text = "DESK STAND"
         }
@@ -275,8 +278,8 @@ internal class DeskModeController(
         if (level >= 0) {
             val pct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
             batteryPill.text = when {
-                status == BatteryManager.BATTERY_STATUS_FULL -> "CHARGED · $pct%"
-                charging -> "CHARGING · $pct%"
+                status == BatteryManager.BATTERY_STATUS_FULL -> "✦ CHARGED · $pct%"
+                charging -> "⚡ CHARGING · $pct%"
                 else -> "DESK STAND · $pct%"
             }
         }

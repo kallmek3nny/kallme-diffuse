@@ -546,9 +546,9 @@ private const val OG_DIFFUSE_AGSL = """
         float2 r = float2(fbm(rBase + float2(t * 0.05, 0.0)),
                           fbm(rBase + float2(t01, 0.0)));
         r -= 0.5;
-        r = float2(rotation.x * r.x - rotation.y * r.y, rotation.y * r.x + rotation.x * r.y) + 0.5;
-        r = (r - float2(0.5, 0.5)) * (scale + border) + float2(0.5, 0.5);
-        float2 tc = foldFieldUv(r + float2(offsetX, offsetY)) * (fieldRes - float2(1.0, 1.0)) + float2(0.5, 0.5);
+        float2 rs = rotation * (scale + border);
+        float2 warped = float2(rs.x * r.x - rs.y * r.y, rs.y * r.x + rs.x * r.y) + float2(0.5 + offsetX, 0.5 + offsetY);
+        float2 tc = foldFieldUv(warped) * (fieldRes - float2(1.0, 1.0)) + float2(0.5, 0.5);
         half4 col = field.eval(tc);
 
         if (fieldMix < 0.999) {
@@ -818,7 +818,7 @@ private const val MESH_AURA_MAIN = """
         half3 col = mix(meshCol, baseCol, half(0.24));
 
         half aura = half(exp(-d4 * 2.2) * (0.14 + border * 0.18));
-        half falloff = half(0.86 + 0.14 * exp(-dot(p, p) * 0.45));
+        half falloff = half(0.86 + 0.14 / (1.0 + dot(p, p) * 0.45));
         col = screenBlend(col * falloff, c4Boost * aura);
         return finishColor(col, fragCoord);
     }
@@ -826,10 +826,10 @@ private const val MESH_AURA_MAIN = """
 
 // --- 3. LIQUID GLASS: refractive molten glass with chromatic dispersion & sheen ---
 private const val LIQUID_GLASS_MAIN = """
-    float glassHeight(float2 p, float t, float turb) {
-        float n = fbm(p * 1.35 + float2(t * 0.14, clockCos * 0.30));
-        float wave = sin(p.x * 3.1 + t * 0.55 + n * 3.2 * turb) *
-                     cos(p.y * 2.7 - t * 0.44 + n * 2.6 * turb);
+    float glassHeight(float2 p, float2 tOff, float t55, float t44, float turb32, float turb26) {
+        float n = fbm(p * 1.35 + tOff);
+        float wave = sin(p.x * 3.1 + t55 + n * turb32) *
+                     cos(p.y * 2.7 - t44 + n * turb26);
         return n * 0.65 + (0.5 + 0.5 * wave) * 0.35;
     }
 
@@ -840,12 +840,17 @@ private const val LIQUID_GLASS_MAIN = """
         float turb = max(turbulence, 0.0);
 
         float2 gp = p * (0.95 + scale * 0.45) + travel;
+        float2 tOff = float2(t * 0.14, clockCos * 0.30);
+        float t55 = t * 0.55;
+        float t44 = t * 0.44;
+        float turb32 = 3.2 * turb;
+        float turb26 = 2.6 * turb;
         float eps = 0.022;
-        float hC = glassHeight(gp, t, turb);
-        float hR = glassHeight(gp + float2(eps, 0.0), t, turb);
-        float hU = glassHeight(gp + float2(0.0, eps), t, turb);
+        float hC = glassHeight(gp, tOff, t55, t44, turb32, turb26);
+        float hR = glassHeight(gp + float2(eps, 0.0), tOff, t55, t44, turb32, turb26);
+        float hU = glassHeight(gp + float2(0.0, eps), tOff, t55, t44, turb32, turb26);
 
-        float2 grad = float2(hR - hC, hU - hC) / eps;
+        float2 grad = float2(hR - hC, hU - hC) * 45.454545;
         float3 N = normalize(float3(-grad.x * 0.38, -grad.y * 0.38, 1.0));
 
         float2 baseUv = p * (0.46 * (scale + border * 0.35)) + float2(0.5, 0.5) +

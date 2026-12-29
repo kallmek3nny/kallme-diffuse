@@ -314,6 +314,7 @@ class MainActivity : Activity() {
             val progress = (scrollY.toFloat() / dp(72).toFloat()).coerceIn(0f, 1f)
             topHeaderBar.alpha = 1f - progress * 0.55f
             topHeaderBar.translationY = -scrollY * 0.12f
+            topAuraGlow.alpha = 1f - progress * 0.45f
 
             // Pause the 60 fps hero showcase whenever it scrolls off-screen to save GPU battery.
             val visibleNow = stylePreviewCard.getLocalVisibleRect(visRect) && visRect.height() > dp(12)
@@ -1111,8 +1112,22 @@ class MainActivity : Activity() {
             val lp = dot.layoutParams
             val targetW = if (selected) dp(18) else dp(4)
             if (lp.width != targetW) {
-                lp.width = targetW
-                dot.layoutParams = lp
+                if (dot.isLaidOut) {
+                    val startW = lp.width
+                    (dot.tag as? android.animation.ValueAnimator)?.cancel()
+                    dot.tag = android.animation.ValueAnimator.ofInt(startW, targetW).apply {
+                        duration = 200L
+                        interpolator = tabEase
+                        addUpdateListener { anim ->
+                            dot.layoutParams.width = anim.animatedValue as Int
+                            dot.requestLayout()
+                        }
+                        start()
+                    }
+                } else {
+                    lp.width = targetW
+                    dot.layoutParams = lp
+                }
             }
             (dot.background as? GradientDrawable)?.setColor(
                 if (selected) activeDotColor else 0x52FFFFFF
@@ -1294,7 +1309,11 @@ class MainActivity : Activity() {
         val activeStyle = RenderStyle.fromPreference(
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
         )
-        val scalePct = (activeStyle.renderScale * 100f).toInt()
+        val scalePct = when {
+            DiffuseWallpaperService.liveOledShieldActive -> if (activeStyle.renderScale <= 0.55f) 42 else 50
+            powerSaver -> (minOf(activeStyle.renderScale, 0.62f) * 100f).toInt()
+            else -> (activeStyle.renderScale * 100f).toInt()
+        }
         val shieldTag = when {
             DiffuseWallpaperService.liveOledShieldActive -> "OLED shield ACTIVE"
             oledShieldOn -> "OLED shield <15%"
@@ -1318,6 +1337,16 @@ class MainActivity : Activity() {
 
     private fun bindActions() {
         permissionBanner.setOnClickListener { openNotificationAccessSettings() }
+
+        findViewById<View>(R.id.textAppWordmark)?.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (mainScroll.scrollY > 0) {
+                mainScroll.smoothScrollTo(0, 0)
+            } else {
+                previewShowcase.triggerPulse(0.85f)
+                previewView.triggerPulse(0.70f)
+            }
+        }
 
         attachGlassPressSpring(setWallpaperButton)
         findViewById<View>(R.id.btnBottomPeek)?.let { attachGlassPressSpring(it) }
@@ -1682,15 +1711,28 @@ class MainActivity : Activity() {
     private fun renderPalette(colors: List<Int>) {
         paletteSwatches.removeAllViews()
         for ((index, color) in colors.take(5).withIndex()) {
+            val hex = String.format(Locale.US, "#%06X", color and 0xFFFFFF)
             val swatch = View(this).apply {
-                contentDescription = "Album color ${index + 1}"
+                contentDescription = "Copy album color $hex"
+                isClickable = true
+                isFocusable = true
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(color)
                     setStroke(dp(1), 0x80FFFFFF.toInt())
                 }
+                setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    v.animate().cancel()
+                    v.scaleX = 1.35f
+                    v.scaleY = 1.35f
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(tabEase).start()
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Diffuse color", hex))
+                    showToast("Copied $hex")
+                }
             }
-            val params = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+            val params = LinearLayout.LayoutParams(dp(11), dp(11)).apply {
                 if (index > 0) marginStart = dp(6)
             }
             paletteSwatches.addView(swatch, params)

@@ -1017,10 +1017,20 @@ class DiffuseWallpaperService : WallpaperService() {
             try {
                 visualizer = Visualizer(0)
                 val range = Visualizer.getCaptureSizeRange()
-                val captureSize = 512.coerceIn(range[0], range[1])
+                // 256-point FFT halves AudioFlinger DSP cost & Binder payload vs 512 while keeping
+                // crisp kick/bass (bins 1-2: ~172-344 Hz) and treble (bins 3-11: ~516-1890 Hz).
+                val captureSize = 256.coerceIn(range[0], range[1])
                 visualizer?.captureSize = captureSize
-                val trebleStart = if (captureSize <= 512) 5 else 10
-                val trebleEnd = if (captureSize <= 512) 15 else 30
+                val trebleStart = when {
+                    captureSize <= 256 -> 3
+                    captureSize <= 512 -> 5
+                    else -> 10
+                }
+                val trebleEnd = when {
+                    captureSize <= 256 -> 11
+                    captureSize <= 512 -> 15
+                    else -> 30
+                }
                 val trebleCount = (trebleEnd - trebleStart).toFloat()
                 val ecoRate = isPowerSaver || systemPowerSave || batteryLow || thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
                 val captureRate = if (ecoRate) Visualizer.getMaxCaptureRate() / 3 else Visualizer.getMaxCaptureRate() / 2
@@ -1358,7 +1368,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 shader.setFloatUniform("fieldMix", mix)
                 ogBoundMix = mix
             }
-            val renderScale = currentStyle.renderScale
+            val renderScale = computeEffectiveRenderScale()
+            liveRenderScalePercent = (renderScale * 100f).toInt()
             val useScaledLayer = renderScale < 0.99f && w >= 480f && h >= 480f
             val targetW = if (useScaledLayer) ((w * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else w.toInt()
             val targetH = if (useScaledLayer) ((h * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else h.toInt()
@@ -1567,6 +1578,17 @@ class DiffuseWallpaperService : WallpaperService() {
             )
             canvas.drawRect(0f, 0f, w, h, chargePulsePaint)
             chargePulsePaint.shader = null
+        }
+
+        private fun computeEffectiveRenderScale(): Float {
+            val base = currentStyle.renderScale
+            if (isOledShieldActive() || thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+                return if (base <= 0.55f) 0.42f else 0.50f
+            }
+            if (isPowerSaver || systemPowerSave || keyguardLocked || thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) {
+                return min(base, 0.62f)
+            }
+            return base
         }
 
         private fun computeEffectiveVignetteNorm(): Float {
