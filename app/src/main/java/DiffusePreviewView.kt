@@ -42,6 +42,10 @@ class DiffusePreviewView @JvmOverloads constructor(
         const val PREVIEW_FIELD_PX = 256
         const val OG_SPEED_PLAYING = 0.22f
         const val OG_TIME_WRAP = 10000f
+        private val SOFT_BACKDROP_KEYS = setOf(
+            RenderStyle.PREF_KEY, "og_speed", "og_strength", "og_transition",
+            "beat", "sat", "bright", "hue_shift"
+        )
 
         // Shared blurred-field cache on a LITTLE-core background thread so preview blur work
         // never wakes high-power performance CPU cores or duplicates Kawase work across views.
@@ -123,6 +127,12 @@ class DiffusePreviewView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
+            if (!value && settingsDirty) {
+                settingsDirty = false
+                updateSettings()
+            } else if (value) {
+                releaseShaderLayer()
+            }
             uniformsDirty = true
             invalidate()
         }
@@ -168,9 +178,18 @@ class DiffusePreviewView @JvmOverloads constructor(
     // AGSL RuntimeShader state (API 33+)
     private var runtimeShader: android.graphics.RuntimeShader? = null
     private var uniformsDirty = true
+    private var settingsDirty = false
     private var shaderFailed = false
     private var shaderWidth = 0f
     private var shaderHeight = 0f
+    private var shaderRenderNode: android.graphics.RenderNode? = null
+    private var shaderLayerW = 0
+    private var shaderLayerH = 0
+    private val shaderUpscalePaint = Paint().apply {
+        isFilterBitmap = true
+        isDither = true
+        isAntiAlias = false
+    }
     private var boundField: BitmapShader? = null
     private var boundOldField: BitmapShader? = null
     private var boundMix = Float.NaN
@@ -225,10 +244,27 @@ class DiffusePreviewView @JvmOverloads constructor(
         oldFieldShader = null
         fieldShaderBitmap = null
         oldFieldShaderBitmap = null
+        releaseShaderLayer()
         super.onDetachedFromWindow()
     }
 
+    private fun releaseShaderLayer() {
+        shaderRenderNode?.discardDisplayList()
+        shaderRenderNode = null
+        shaderLayerW = 0
+        shaderLayerH = 0
+    }
+
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (!isVisible) {
+            settingsDirty = true
+            return
+        }
+        if (backdropSoftMode && key != null && key !in SOFT_BACKDROP_KEYS) {
+            settingsDirty = true
+            return
+        }
+        settingsDirty = false
         updateSettings()
         invalidate()
     }
@@ -314,6 +350,10 @@ class DiffusePreviewView @JvmOverloads constructor(
 
     fun onResume() {
         isVisible = true
+        if (settingsDirty) {
+            settingsDirty = false
+            updateSettings()
+        }
         lastFrameTimeNs = 0L
         lastDrawTimeNs = 0L
         choreographer.removeFrameCallback(this)
@@ -323,13 +363,19 @@ class DiffusePreviewView @JvmOverloads constructor(
     fun onPause() {
         isVisible = false
         choreographer.removeFrameCallback(this)
+        releaseShaderLayer()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility != VISIBLE) {
             choreographer.removeFrameCallback(this)
+            releaseShaderLayer()
         } else if (isVisible) {
+            if (settingsDirty) {
+                settingsDirty = false
+                updateSettings()
+            }
             lastFrameTimeNs = 0L
             lastDrawTimeNs = 0L
             choreographer.removeFrameCallback(this)
@@ -490,8 +536,15 @@ class DiffusePreviewView @JvmOverloads constructor(
             boundMix = mix
         }
 
-        if (uniformsDirty || w != shaderWidth || h != shaderHeight) {
-            shader.setFloatUniform("resolution", w, h)
+        val renderScale = currentStyle.renderScale
+        val useScaledLayer = renderScale < 0.99f && w >= 480f && h >= 480f
+        val targetW = if (useScaledLayer) ((w * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else w.toInt()
+        val targetH = if (useScaledLayer) ((h * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else h.toInt()
+        val drawW = targetW.toFloat()
+        val drawH = targetH.toFloat()
+
+        if (uniformsDirty || drawW != shaderWidth || drawH != shaderHeight) {
+            shader.setFloatUniform("resolution", drawW, drawH)
             shader.setFloatUniform("fieldRes", field.width.toFloat(), field.height.toFloat())
             shader.setFloatUniform("scale", ogUserScale)
             shader.setFloatUniform("turbulence", fluidTurbulence)
@@ -501,12 +554,12 @@ class DiffusePreviewView @JvmOverloads constructor(
             shader.setFloatUniform("offsetY", fluidOffsetY)
             shader.setFloatUniform("contrast", fluidContrast)
             RenderStyle.setStaticPrecomputedUniforms(
-                shader, w, h, fluidStretch, colorMatrix3x3, currentTransitionStyle
+                shader, drawW, drawH, fluidStretch, colorMatrix3x3, currentTransitionStyle
             )
             if (fluidSwirl == 0f) shader.setFloatUniform("rotation", 1f, 0f)
             if (fluidFlow == 0f) shader.setFloatUniform("travel", 0f, 0f)
-            shaderWidth = w
-            shaderHeight = h
+            shaderWidth = drawW
+            shaderHeight = drawH
             uniformsDirty = false
         }
 
@@ -527,10 +580,33 @@ class DiffusePreviewView @JvmOverloads constructor(
         }
         shader.setFloatUniform("clockCos", cos(morphedTime))
 
-        fieldPaint.shader = shader
-        fieldPaint.colorFilter = null
-        canvas.drawRect(0f, 0f, w, h, fieldPaint)
-        fieldPaint.shader = null
+        if (useScaledLayer) {
+            val node = shaderRenderNode ?: android.graphics.RenderNode("DiffusePreviewShaderLayer").also {
+                it.setUseCompositingLayer(true, shaderUpscalePaint)
+                shaderRenderNode = it
+            }
+            if (shaderLayerW != targetW || shaderLayerH != targetH) {
+                node.setPosition(0, 0, targetW, targetH)
+                shaderLayerW = targetW
+                shaderLayerH = targetH
+            }
+            val rc = node.beginRecording(targetW, targetH)
+            fieldPaint.shader = shader
+            fieldPaint.colorFilter = null
+            rc.drawRect(0f, 0f, drawW, drawH, fieldPaint)
+            fieldPaint.shader = null
+            node.endRecording()
+
+            canvas.save()
+            canvas.scale(w / drawW, h / drawH)
+            canvas.drawRenderNode(node)
+            canvas.restore()
+        } else {
+            fieldPaint.shader = shader
+            fieldPaint.colorFilter = null
+            canvas.drawRect(0f, 0f, w, h, fieldPaint)
+            fieldPaint.shader = null
+        }
     }
 
     private fun drawSoftBackdrop(

@@ -119,6 +119,8 @@ class MainActivity : Activity() {
     private var lastPalette: List<Int> = emptyList()
     private var lastDotTint: Int = 0
     private var lastAccentTint: Int = 0xFFFFFFFF.toInt()
+    private var lastPlayingState: Boolean? = null
+    private var cachedAudioGranted: Boolean = false
     private var receiverRegistered = false
 
     private data class SliderSetting(
@@ -201,7 +203,7 @@ class MainActivity : Activity() {
     private val refreshRunnable = object : Runnable {
         override fun run() {
             refreshNowPlaying()
-            refreshPermissionState()
+            refreshTempoStatus(cachedAudioGranted)
             if (receiverRegistered) uiHandler.postDelayed(this, 2500L)
         }
     }
@@ -653,6 +655,7 @@ class MainActivity : Activity() {
             previewShowcase.triggerPulse(1.0f)
             previewView.triggerPulse(0.75f)
         }
+        attachGlassPressSpring(rendererPill)
         rendererPill.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             val current = RenderStyle.fromPreference(
@@ -683,6 +686,7 @@ class MainActivity : Activity() {
             ).apply {
                 if (index > 0) marginStart = dp(8)
             }
+            attachGlassPressSpring(chip)
             chip.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 prefs.edit().putString(TransitionStyle.PREF_KEY, style.prefValue).apply()
@@ -778,6 +782,7 @@ class MainActivity : Activity() {
             ).apply {
                 if (index > 0) marginStart = dp(8)
             }
+            attachGlassPressSpring(chip)
             chip.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 val editor = prefs.edit()
@@ -900,7 +905,10 @@ class MainActivity : Activity() {
         DiffuseAppWidgetProvider.requestUpdate(this)
         previewShowcase.triggerPulse(0.75f)
         previewView.triggerPulse(0.65f)
-        // Subtle optical specular flash & glass breath on the showcase lens.
+        // Subtle optical specular flash, typography crossfade & glass breath on the showcase lens.
+        styleNameView.animate().cancel()
+        styleNameView.alpha = 0.55f
+        styleNameView.animate().alpha(1f).setDuration(190L).setInterpolator(tabEase).start()
         previewFlashOverlay.animate().cancel()
         previewFlashOverlay.alpha = 0.16f
         previewFlashOverlay.animate().alpha(0f).setDuration(240L).setInterpolator(tabEase).start()
@@ -1136,17 +1144,24 @@ class MainActivity : Activity() {
             showToast("Charging pulse sent to live wallpaper")
         }
 
-        findViewById<View>(R.id.btnMediaPrev)?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            MusicListenerService.previous()
+        findViewById<View>(R.id.btnMediaPrev)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                MusicListenerService.previous()
+            }
         }
+        attachGlassPressSpring(btnMediaPlayPause)
         btnMediaPlayPause.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             MusicListenerService.togglePause()
         }
-        findViewById<View>(R.id.btnMediaNext)?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            MusicListenerService.next()
+        findViewById<View>(R.id.btnMediaNext)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                MusicListenerService.next()
+            }
         }
 
         val toggleAdvancedBtn = findViewById<Button>(R.id.btnToggleAdvancedFluid)
@@ -1232,6 +1247,7 @@ class MainActivity : Activity() {
         notificationButton.text = if (notificationGranted) "Manage notification access" else "Grant notification access"
 
         val audioGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        cachedAudioGranted = audioGranted
         audioButton.text = if (audioGranted) "Audio response enabled" else "Allow audio response"
         audioButton.isEnabled = !audioGranted
         audioButton.alpha = if (audioGranted) 0.60f else 1f
@@ -1307,9 +1323,13 @@ class MainActivity : Activity() {
         val showSwatches = !waiting || pinned != null
         paletteSwatches.visibility = if (showSwatches) View.VISIBLE else View.GONE
         mediaControlsRow.visibility = if (waiting) View.GONE else View.VISIBLE
-        btnMediaPlayPause.setImageResource(
-            if (MusicListenerService.currentIsPlaying) R.drawable.ic_pause else R.drawable.ic_play
-        )
+        val playingNow = MusicListenerService.currentIsPlaying
+        if (playingNow != lastPlayingState) {
+            lastPlayingState = playingNow
+            btnMediaPlayPause.setImageResource(
+                if (playingNow) R.drawable.ic_pause else R.drawable.ic_play
+            )
+        }
         if (colors != lastPalette) {
             renderPalette(colors)
             lastPalette = colors.toList()
@@ -1342,6 +1362,13 @@ class MainActivity : Activity() {
                 cornerRadius = dp(24).toFloat()
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(1), rimColor)
+            }
+            // Harmonize the top-right active style capsule rim subtly with the current album glass tint.
+            rendererPill.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.argb(40, r, g, b))
+                setStroke(dp(1), Color.argb(104, r, g, b))
             }
             // Subtle album-accented ambient aura at top of screen + soft glowing halo under cover art.
             topAuraGlow.background = GradientDrawable(
@@ -1440,6 +1467,7 @@ class MainActivity : Activity() {
                 ).apply { marginStart = dp(7) }
             )
 
+            attachGlassPressSpring(chip)
             chip.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 val nowPinned = PaletteHistoryStore.togglePin(this, snap)

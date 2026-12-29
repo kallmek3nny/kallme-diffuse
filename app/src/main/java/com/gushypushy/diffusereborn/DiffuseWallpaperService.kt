@@ -1176,8 +1176,13 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogBorderEased > 0.008f
             if (transientBurst) return capped
             if (!MusicListenerService.currentIsPlaying) {
-                // Keep paused motion silky smooth (24 fps at low idle speed, 30 fps if user raised idle motion).
-                val pausedCap = if (fluidPausedSpeed <= 0.22f) 24f else 30f
+                // Sub-pixel paused drift (<0.2 px/frame) is indistinguishable at 20 fps (120Hz/6)
+                // while cutting GPU + SurfaceFlinger wakeups another 17%; faster idle drift keeps 24-30 fps.
+                val pausedCap = when {
+                    ogSpeedEased < 0.022f -> 20f
+                    fluidPausedSpeed <= 0.22f -> 24f
+                    else -> 30f
+                }
                 return min(capped, pausedCap)
             }
             // Dreamy/slow drift while playing without active beat pulse looks identical at 30 fps.
@@ -1253,6 +1258,12 @@ class DiffuseWallpaperService : WallpaperService() {
                 choreographer.removeFrameCallback(this)
                 stopVisualizer()
                 clearInkTrails()
+                // Release the offscreen GPU compositing layer texture immediately while hidden/screen off
+                // so zero shader layer VRAM sits resident while the user is in other apps or locked.
+                shaderRenderNode?.discardDisplayList()
+                shaderRenderNode = null
+                shaderLayerW = 0
+                shaderLayerH = 0
                 if (--activeEngines == 0) MusicListenerService.setHomeState(false)
             }
         }

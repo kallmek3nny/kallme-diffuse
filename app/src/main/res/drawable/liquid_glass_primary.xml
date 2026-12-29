@@ -1,16 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Luminous frosted crystal capsule CTA — harmonizes with every album palette -->
-    <item>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#28070B14">
+    <item android:id="@android:id/mask">
         <shape android:shape="rectangle">
-            <gradient
-                android:angle="270"
-                android:startColor="#F5FFFFFF"
-                android:endColor="#D8EAF1FA" />
+            <solid android:color="#FFFFFFFF" />
             <corners android:radius="999dp" />
-            <stroke
-                android:width="1dp"
-                android:color="#FFFFFFFF" />
         </shape>
     </item>
-</layer-list>
+    <item>
+        <layer-list>
+            <!-- Luminous frosted crystal capsule CTA — harmonizes with every album palette -->
+            <item>
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:angle="270"
+                        android:startColor="#F8FFFFFF"
+                        android:endColor="#DAEAF1FA" />
+                    <corners android:radius="999dp" />
+                    <stroke
+                        android:width="1dp"
+                        android:color="#FFFFFFFF" />
+                </shape>
+            </item>
+            <item
+                android:left="1dp"
+                android:top="1dp"
+                android:right="1dp"
+                android:bottom="1dp">
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:angle="270"
+                        android:startColor="#50FFFFFF"
+                        android:centerColor="#00FFFFFF"
+                        android:centerY="0.42"
+                        android:endColor="#00FFFFFF" />
+                    <corners android:radius="998dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</ripple>

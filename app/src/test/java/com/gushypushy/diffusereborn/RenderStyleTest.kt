@@ -97,9 +97,11 @@ class RenderStyleTest {
             for (style in RenderStyle.entries) {
                 for (layers in 1..5) {
                     val src = style.buildAgsl(layers, 0.5f, 1.3f)
+                    assertFalse("${style.name} left NOISE_LAYERS_LAST", src.contains("NOISE_LAYERS_LAST"))
                     assertFalse("${style.name} left NOISE_LAYERS", src.contains("NOISE_LAYERS"))
                     assertFalse("${style.name} left NOISE_PERSISTENCE", src.contains("NOISE_PERSISTENCE"))
                     assertFalse("${style.name} left NOISE_FREQUENCY", src.contains("NOISE_FREQUENCY"))
+                    assertFalse("${style.name} should avoid SFU pow() calls", Regex("\\bpow\\s*\\(").containsMatchIn(src))
                     assertTrue("${style.name} missing persistence decimal dot", src.contains("const float persistence = 0.5000;"))
                     assertTrue("${style.name} missing frequency decimal dot", src.contains("const float frequency = 1.3000;"))
                     assertTrue("${style.name} missing main entry", src.contains("half4 main(float2 fragCoord)"))
@@ -204,6 +206,37 @@ class RenderStyleTest {
             val b = foldUv(edge + eps)
             assertTrue("Fold UV seam at $edge: |$a - $b|", kotlin.math.abs(a - b) < 0.001f)
             assertTrue("Fold UV out of [0,1]", a in 0f..1f && b in 0f..1f)
+        }
+    }
+
+    @Test
+    fun zeroPowAndFastSinShaderApproximationsMatchExactCurves() {
+        fun fract(v: Double): Double = v - kotlin.math.floor(v)
+        fun fastSin01(phase: Double): Double {
+            val u = 1.0 - fract(phase) * 2.0
+            val s = u * (4.0 - 4.0 * kotlin.math.abs(u))
+            return s * (0.775 + 0.225 * kotlin.math.abs(s))
+        }
+        for (k in 0..360) {
+            val phase = k / 360.0
+            val exact = kotlin.math.sin(2.0 * Math.PI * phase)
+            val approx = fastSin01(phase)
+            assertTrue(
+                "fastSin01 drift at $phase: exact=$exact approx=$approx",
+                kotlin.math.abs(exact - approx) < 0.0015
+            )
+        }
+        for (k in 0..100) {
+            val x = k / 100.0
+            val sx = kotlin.math.sqrt(x)
+            val x2 = x * x
+            val x3 = x2 * x
+            assertTrue("x^2.3 drift at $x", kotlin.math.abs(Math.pow(x, 2.3) - x2 * (1.0 + (sx - 1.0) * 0.62)) < 0.004)
+            assertTrue("x^2.7 drift at $x", kotlin.math.abs(Math.pow(x, 2.7) - x2 * (sx + (x - sx) * 0.42)) < 0.004)
+            assertTrue("x^3.1 drift at $x", kotlin.math.abs(Math.pow(x, 3.1) - x3 * (0.91 + 0.09 * x)) < 0.004)
+            assertTrue("x^3.2 drift at $x", kotlin.math.abs(Math.pow(x, 3.2) - x3 * (1.0 + (sx - 1.0) * 0.42)) < 0.004)
+            assertTrue("x^3.6 drift at $x", kotlin.math.abs(Math.pow(x, 3.6) - x3 * (sx + (x - sx) * 0.20)) < 0.004)
+            assertTrue("x^1.6 drift at $x", kotlin.math.abs(Math.pow(x, 1.6) - x * (sx + (x - sx) * 0.20)) < 0.005)
         }
     }
 

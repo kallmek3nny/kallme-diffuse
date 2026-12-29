@@ -152,6 +152,7 @@ enum class RenderStyle(
         val persistStr = String.format(Locale.US, "%.4f", persistence.coerceIn(0.05f, 0.95f))
         val freqStr = String.format(Locale.US, "%.4f", frequency.coerceIn(0.5f, 4.0f))
         return shaderSource
+            .replace("NOISE_LAYERS_LAST", (layers - 1).toString())
             .replace("NOISE_LAYERS", layers.toString())
             .replace("NOISE_PERSISTENCE", persistStr)
             .replace("NOISE_FREQUENCY", freqStr)
@@ -487,8 +488,10 @@ private const val OG_DIFFUSE_AGSL = """
         float2 shift = st * 0.5;
         for (int i = 0; i < NOISE_LAYERS; ++i) {
             v += a * noise(st);
-            st = FBM_ROT_FREQ * st + shift;
-            a *= persistence;
+            if (i < NOISE_LAYERS_LAST) {
+                st = FBM_ROT_FREQ * st + shift;
+                a *= persistence;
+            }
         }
         return v;
     }
@@ -527,10 +530,12 @@ private const val OG_DIFFUSE_AGSL = """
         // Algebraically identical to aspect-normalized uv + stretch + travel with 0 per-pixel divisions/branches.
         float2 uv = fragCoord * uvScale + uvBias + travel;
         float t = timeScaled * morph;
-        float2 q = float2(fbm(uv + float2(t * 0.1, clockCos)),
-                          fbm(uv + float2(t * 0.1, t)));
-        float2 r = float2(fbm(0.5 * uv + 2.0 * q * turbulence + float2(t * 0.05, 0.0)),
-                          fbm(0.5 * uv + 2.0 * q * turbulence + float2(t * 0.1, 0.0)));
+        float t01 = t * 0.1;
+        float2 q = float2(fbm(uv + float2(t01, clockCos)),
+                          fbm(uv + float2(t01, t)));
+        float2 rBase = 0.5 * uv + (2.0 * turbulence) * q;
+        float2 r = float2(fbm(rBase + float2(t * 0.05, 0.0)),
+                          fbm(rBase + float2(t01, 0.0)));
         r -= 0.5;
         r = float2(rotation.x * r.x - rotation.y * r.y, rotation.y * r.x + rotation.x * r.y) + 0.5;
         r = (r - float2(0.5, 0.5)) * (scale + border) + float2(0.5, 0.5);
@@ -639,8 +644,10 @@ private const val SHARED_HEADER = """
         float2 shift = st * 0.5;
         for (int i = 0; i < NOISE_LAYERS; ++i) {
             v += a * noise(st);
-            st = FBM_ROT_FREQ * st + shift;
-            a *= persistence;
+            if (i < NOISE_LAYERS_LAST) {
+                st = FBM_ROT_FREQ * st + shift;
+                a *= persistence;
+            }
         }
         return v;
     }
@@ -760,16 +767,19 @@ private const val MESH_AURA_MAIN = """
         half3 c4 = sampleField(float2(0.50, 0.50) + qOff * 1.3, txMix);
 
         float spread = clamp(1.45 + scale * 1.15 - border * 0.35, 0.9, 4.0);
-        float w0 = exp(-dot(wp - a0, wp - a0) * spread);
-        float w1 = exp(-dot(wp - a1, wp - a1) * spread);
-        float w2 = exp(-dot(wp - a2, wp - a2) * spread);
-        float w3 = exp(-dot(wp - a3, wp - a3) * spread);
-        float w4 = exp(-dot(wp - a4, wp - a4) * (spread * 0.88)) * (1.15 + border * 0.55);
+        float2 d0v = wp - a0;
+        float2 d1v = wp - a1;
+        float2 d2v = wp - a2;
+        float2 d3v = wp - a3;
+        float2 d4v = wp - a4;
+        float4 w0123 = exp(-float4(dot(d0v, d0v), dot(d1v, d1v), dot(d2v, d2v), dot(d3v, d3v)) * spread);
+        float d4 = dot(d4v, d4v);
+        float w4 = exp(-d4 * (spread * 0.88)) * (1.15 + border * 0.55);
 
-        float invSum = 1.0 / max(w0 + w1 + w2 + w3 + w4, 0.0001);
+        float invSum = 1.0 / max(w0123.x + w0123.y + w0123.z + w0123.w + w4, 0.0001);
         half3 meshCol = boostSat(
-            c0 * half(w0 * invSum) + c1 * half(w1 * invSum) +
-            c2 * half(w2 * invSum) + c3 * half(w3 * invSum) + c4 * half(w4 * invSum),
+            c0 * half(w0123.x * invSum) + c1 * half(w0123.y * invSum) +
+            c2 * half(w0123.z * invSum) + c3 * half(w0123.w * invSum) + c4 * half(w4 * invSum),
             half(1.25)
         );
         half3 c4Boost = boostSat(c4, half(1.30));
@@ -780,7 +790,7 @@ private const val MESH_AURA_MAIN = """
         );
         half3 col = mix(meshCol, baseCol, half(0.24));
 
-        half aura = half(exp(-dot(wp - a4, wp - a4) * 2.2) * (0.14 + border * 0.18));
+        half aura = half(exp(-d4 * 2.2) * (0.14 + border * 0.18));
         half falloff = half(0.86 + 0.14 * exp(-dot(p, p) * 0.45));
         col = screenBlend(col * falloff, c4Boost * aura);
         return finishColor(col, fragCoord);
@@ -868,8 +878,10 @@ private const val AURORA_SILK_MAIN = """
         float w2 = sin(ap.x * (freq * 1.55) - n2 * 3.8 * turb - t * 0.34 + ap.y * 1.35 + 1.8);
         float w3 = sin(ap.x * (freq * 0.72) + (n1 + n2) * 2.5 * turb + t * 0.26 - ap.y * 0.65 + 3.4);
 
-        float r1 = pow(max(0.5 + 0.5 * w1, 0.0001), 2.5);
-        float r2 = pow(max(0.5 + 0.5 * w2, 0.0001), 3.1);
+        float u1 = max(0.5 + 0.5 * w1, 0.0);
+        float u2 = max(0.5 + 0.5 * w2, 0.0);
+        float r1 = u1 * u1 * sqrt(max(u1, 0.0));
+        float r2 = u2 * u2 * u2 * (0.91 + 0.09 * u2);
         float r3 = pow2(0.5 + 0.5 * w3);
         float veil = 0.68 + 0.32 * cos(p.y * 1.35 - 0.15 + n1 * 0.8);
 
@@ -883,7 +895,8 @@ private const val AURORA_SILK_MAIN = """
         col = screenBlend(col, cB * half(r2 * 0.54 * veil * pulse));
         col = screenBlend(col, mix(cA, cB, half(0.5)) * half(r3 * 0.32 * veil));
 
-        float crest = pow(max(r1 * r3, 0.0001), 1.6) * veil;
+        float rc = max(r1 * r3, 0.0);
+        float crest = rc * mix(sqrt(max(rc, 0.0)), rc, 0.20) * veil;
         col = screenBlend(col, mix(cA, half3(1.0, 0.99, 0.97), half(0.35)) * half(crest * (0.34 + border * 0.25)));
         return finishColor(col, fragCoord);
     }
@@ -918,7 +931,8 @@ private const val FLUTED_GLASS_MAIN = """
         half3 refracted = boostSat(half3(rCh, gCh, bCh), half(1.12));
 
         float bevel = 1.0 - 0.28 * smoothstep(0.76, 0.99, abs(s));
-        float specMask = pow(max(1.0 - abs(s + 0.34) * 2.35, 0.0001), 3.2);
+        float sm = max(1.0 - abs(s + 0.34) * 2.35, 0.0);
+        float specMask = sm * sm * sm * mix(1.0, sqrt(max(sm, 0.0)), 0.42);
         float rimMask = pow3(max(1.0 - abs(s - 0.62) * 3.20, 0.0));
         float lightMod = 0.55 + 0.45 * sin(p.y * 2.2 + q.x * 4.0 + t * 0.35);
 
@@ -951,8 +965,9 @@ private const val MOLTEN_MARBLE_MAIN = """
         float strataPhase = (f * 4.2 + (r.x - r.y) * 1.5 + border * 0.25) * 3.14159265;
         float wave = sin(strataPhase);
         float fold = 0.5 + 0.5 * wave;
-        float ridge = 1.0 - abs(wave);
-        float vein = pow(max(ridge, 0.0001), 6.5);
+        float ridge = max(1.0 - abs(wave), 0.0);
+        float rg2 = ridge * ridge;
+        float vein = (rg2 * rg2) * rg2 * sqrt(max(ridge, 0.0));
 
         float2 tc1 = (r - 0.5) * (scale + border * 0.25) + float2(0.5, 0.5);
         float2 tc2 = (q - 0.5) * (scale * 0.85) + float2(0.64, 0.38);
@@ -987,25 +1002,31 @@ private const val PRISM_RIPPLES_MAIN = """
         float k = clamp(12.5 + (1.6 - scale) * 11.0, 9.0, 26.0);
 
         float2 d1 = wp - e1;
-        float r1 = length(d1);
+        float d1Sq = dot(d1, d1);
+        float invR1 = inversesqrt(max(d1Sq, 1e-8));
+        float r1 = d1Sq * invR1;
         float a1 = 1.0 / (1.0 + r1 * 1.65);
         float ph1 = r1 * k - t * 2.15;
         float w1 = sin(ph1) * a1;
-        float2 g1 = (d1 / max(r1, 0.0001)) * (cos(ph1) * a1);
+        float2 g1 = (d1 * invR1) * (cos(ph1) * a1);
 
         float2 d2 = wp - e2;
-        float r2 = length(d2);
+        float d2Sq = dot(d2, d2);
+        float invR2 = inversesqrt(max(d2Sq, 1e-8));
+        float r2 = d2Sq * invR2;
         float a2 = 1.0 / (1.0 + r2 * 1.65);
         float ph2 = r2 * (k * 0.92) - t * 1.85 + 1.2;
         float w2 = sin(ph2) * a2;
-        float2 g2 = (d2 / max(r2, 0.0001)) * (cos(ph2) * a2);
+        float2 g2 = (d2 * invR2) * (cos(ph2) * a2);
 
         float2 d3 = wp - e3;
-        float r3 = length(d3);
+        float d3Sq = dot(d3, d3);
+        float invR3 = inversesqrt(max(d3Sq, 1e-8));
+        float r3 = d3Sq * invR3;
         float a3 = 1.0 / (1.0 + r3 * 1.75);
         float ph3 = r3 * (k * 1.08) - t * 2.40 + 2.5;
         float w3 = sin(ph3) * a3;
-        float2 g3 = (d3 / max(r3, 0.0001)) * (cos(ph3) * a3);
+        float2 g3 = (d3 * invR3) * (cos(ph3) * a3);
 
         float wave = clamp((w1 + w2 + w3) * 0.48, -1.0, 1.0);
         float2 grad = (g1 + g2 + g3) * (0.065 + 0.045 * turb + border * 0.055);
@@ -1019,7 +1040,8 @@ private const val PRISM_RIPPLES_MAIN = """
         float3 N = normalize(float3(-grad.x * 6.5, -grad.y * 6.5, 1.0));
         float3 L = float3(-0.3498, -0.5497, 0.7596);
         float spec = pow16(max(dot(N, L), 0.0));
-        float crest = pow(max(0.5 + 0.5 * wave, 0.0001), 3.6);
+        float wc = max(0.5 + 0.5 * wave, 0.0);
+        float crest = wc * wc * wc * mix(sqrt(max(wc, 0.0)), wc, 0.20);
 
         half3 col = refracted * half(0.74 + 0.30 * (0.5 + 0.5 * wave));
         half3 glowTint = mix(boostSat(refracted, half(1.35)), half3(1.0, 0.99, 0.98), half(0.46));
@@ -1036,9 +1058,17 @@ private const val CAUSTICS_MAIN = """
         return fract((float2(p3.x, p3.x) + float2(p3.y, p3.z)) * float2(p3.z, p3.y));
     }
 
+    // Pure-ALU sin(2*pi*phase) accurate to +/-0.001, removing 36 SFU sin() calls/pixel from Caustics.
+    float2 fastSin01(float2 phase) {
+        float2 u = 1.0 - fract(phase) * 2.0;
+        float2 s = u * (4.0 - 4.0 * abs(u));
+        return s * (0.775 + 0.225 * abs(s));
+    }
+
     float2 voronoiCell(float2 x, float t) {
         float2 n = floor(x);
         float2 f = fract(x);
+        float tCycles = t * 0.1352817;
         float md1 = 8.0;
         float md2 = 8.0;
         for (int j = 0; j < 3; ++j) {
@@ -1048,7 +1078,7 @@ private const val CAUSTICS_MAIN = """
                 float2 g = float2(fi, fj);
                 float2 cell = n + g;
                 float2 h = hash22(cell);
-                float2 o = 0.5 + 0.42 * sin(t * 0.85 + 6.2831853 * h);
+                float2 o = 0.5 + 0.42 * fastSin01(h + tCycles);
                 float2 r = g + o - f;
                 float d = dot(r, r);
                 if (d < md1) {
@@ -1079,8 +1109,10 @@ private const val CAUSTICS_MAIN = """
         float2 v1 = voronoiCell(p * cellScale + warp + travel, t);
         float2 v2 = voronoiCell(p * (cellScale * 1.52) - warp * 0.7 + float2(2.3, -1.7) + travel * 0.7, t * 1.15);
 
-        float web1 = pow(max(1.0 - smoothstep(0.0, 0.44, v1.y), 0.0001), 2.3);
-        float web2 = pow(max(1.0 - smoothstep(0.0, 0.48, v2.y), 0.0001), 2.7);
+        float e1 = max(1.0 - smoothstep(0.0, 0.44, v1.y), 0.0);
+        float e2 = max(1.0 - smoothstep(0.0, 0.48, v2.y), 0.0);
+        float web1 = e1 * e1 * mix(1.0, sqrt(max(e1, 0.0)), 0.62);
+        float web2 = e2 * e2 * mix(sqrt(max(e2, 0.0)), e2, 0.42);
         float caustic = clamp(web1 * 0.68 + web2 * 0.52 + web1 * web2 * 0.65, 0.0, 1.4);
 
         float2 baseUv = float2(0.5 + p.x * 0.42, 0.5 + p.y * 0.34) +
