@@ -556,8 +556,7 @@ private const val OG_DIFFUSE_AGSL = """
             col = mix(prev, col, half(computeTransitionWeight(fragCoord)));
         }
 
-        float2 gCoord = grain > 0.01 ? fragCoord + float2(fract(timeScaled * 7.13) * 31.0, fract(timeScaled * 5.71) * 29.0) : fragCoord;
-        float n = fract(52.9829189 * fract(dot(gCoord, float2(0.06711056, 0.00583715))));
+        float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715)) + fract(timeScaled * 7.13) * (grain * 0.618034)));
         half d = half((n - 0.5) * (1.0 / 255.0 + grain * 0.032));
         half3 outRgb = clamp((col.rgb - half(0.5)) * half(contrast) + half(0.5), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
         if (hasColorTune > 0.5) {
@@ -745,8 +744,7 @@ private const val SHARED_HEADER = """
     }
 
     half4 finishColor(half3 rgb, float2 fragCoord) {
-        float2 gCoord = grain > 0.01 ? fragCoord + float2(fract(timeScaled * 7.13) * 31.0, fract(timeScaled * 5.71) * 29.0) : fragCoord;
-        float n = fract(52.9829189 * fract(dot(gCoord, float2(0.06711056, 0.00583715))));
+        float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715)) + fract(timeScaled * 7.13) * (grain * 0.618034)));
         half d = half((n - 0.5) * (1.0 / 255.0 + grain * 0.032));
         half3 outRgb = clamp((rgb - half(0.5)) * half(contrast) + half(0.5), half3(0.0, 0.0, 0.0), half3(1.0, 1.0, 1.0));
         if (hasColorTune > 0.5) {

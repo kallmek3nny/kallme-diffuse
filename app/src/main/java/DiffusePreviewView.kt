@@ -652,21 +652,18 @@ class DiffusePreviewView @JvmOverloads constructor(
             fieldPaint.shader = prevSh
             fieldPaint.alpha = 255
             canvas.drawRect(0f, 0f, w, h, fieldPaint)
-            prevSh.setLocalMatrix(null)
 
             val newSh = cachedFieldShader(field, previous = false)
             newSh.setLocalMatrix(fallbackMatrix)
             fieldPaint.shader = newSh
             fieldPaint.alpha = (fieldMix * 255f).toInt().coerceIn(0, 255)
             canvas.drawRect(0f, 0f, w, h, fieldPaint)
-            newSh.setLocalMatrix(null)
         } else {
             val newSh = cachedFieldShader(field, previous = false)
             newSh.setLocalMatrix(fallbackMatrix)
             fieldPaint.shader = newSh
             fieldPaint.alpha = 255
             canvas.drawRect(0f, 0f, w, h, fieldPaint)
-            newSh.setLocalMatrix(null)
         }
         fieldPaint.alpha = 255
         fieldPaint.shader = null

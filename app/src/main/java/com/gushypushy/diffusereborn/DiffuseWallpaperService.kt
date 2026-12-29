@@ -102,6 +102,8 @@ class DiffuseWallpaperService : WallpaperService() {
         private var hasAudioPermission = false
         private var visualizerRetryAfterMs = 0L
         private var lastVisualizerPlayingState = false
+        @Volatile private var visualizerSilentSleep = false
+        @Volatile private var silentFftTicks = 0
         @Volatile private var bassEnergy = 0f
         @Volatile private var trebleEnergy = 0f
         private lateinit var prefs: SharedPreferences
@@ -855,14 +857,18 @@ class DiffuseWallpaperService : WallpaperService() {
 
         private fun syncVisualizerWithPlayback() {
             val isPlaying = MusicListenerService.currentIsPlaying
+            if (isPlaying != lastVisualizerPlayingState) {
+                visualizerSilentSleep = false
+                silentFftTicks = 0
+            }
             lastVisualizerPlayingState = isPlaying
-            val shouldRun = drawing && usesAudioResponse() && isPlaying
+            val shouldRun = drawing && usesAudioResponse() && isPlaying && !visualizerSilentSleep
             if (shouldRun) {
                 pausedIdleSec = 0f
                 if (visualizer == null && hasAudioPermission) {
                     trySetupVisualizer()
                 }
-            } else if (visualizer != null && (!usesAudioResponse() || !drawing || pausedIdleSec >= 1.5f)) {
+            } else if (visualizer != null && (!usesAudioResponse() || !drawing || visualizerSilentSleep || pausedIdleSec >= 1.5f)) {
                 stopVisualizer()
             }
         }
@@ -875,6 +881,8 @@ class DiffuseWallpaperService : WallpaperService() {
                 if (activeEngines++ == 0) MusicListenerService.setHomeState(true)
                 refreshAudioPermissionCache()
                 visualizerRetryAfterMs = 0L
+                visualizerSilentSleep = false
+                silentFftTicks = 0
                 lastFrameTimeNs = System.nanoTime()
                 lastDrawTimeNs = 0L
                 ogPendingDtSec = 0f
@@ -911,7 +919,9 @@ class DiffuseWallpaperService : WallpaperService() {
             val isPlayingNow = MusicListenerService.currentIsPlaying
             if (isPlayingNow) {
                 pausedIdleSec = 0f
-                if (!lastVisualizerPlayingState || (visualizer == null && hasAudioPermission && usesAudioResponse())) {
+                if (visualizerSilentSleep) {
+                    if (visualizer != null) stopVisualizer()
+                } else if (!lastVisualizerPlayingState || (visualizer == null && hasAudioPermission && usesAudioResponse())) {
                     syncVisualizerWithPlayback()
                 }
             } else {
@@ -1060,6 +1070,16 @@ class DiffuseWallpaperService : WallpaperService() {
                             val targetTreble = ((rawTreble - 4f) / 68f).coerceIn(0f, 1f)
                             val trebleEase = if (targetTreble > trebleEnergy) 0.28f else 0.10f
                             trebleEnergy += (targetTreble - trebleEnergy) * trebleEase
+
+                            if (rawBass < 1f && rawTreble < 1f) {
+                                // Auto-sleep AudioFlinger DSP tap after ~15s of digital silence (e.g. muted volume);
+                                // wakes automatically on track change, visibility change, or play/pause toggle.
+                                if (++silentFftTicks >= 150) {
+                                    visualizerSilentSleep = true
+                                }
+                            } else {
+                                silentFftTicks = 0
+                            }
 
                             if (isAdaptiveTempoEnabled && adaptiveTempoStrength > 0f) {
                                 tempoTracker.onAudioSample(
@@ -1222,6 +1242,8 @@ class DiffuseWallpaperService : WallpaperService() {
                     ogFieldSource = targetKey
                     ogFadeProgress = if (start == null) 1f else 0f
                     staticFrameDrawn = false
+                    visualizerSilentSleep = false
+                    silentFftTicks = 0
                     tempoTracker.onTrackChanged()
                     android.util.Log.d("DiffuseTransition", "field ready generation=$generation interrupted=${previous != null && start !== previous}")
                 }

@@ -431,6 +431,7 @@ class MainActivity : Activity() {
     private fun bindTunePage(root: View) {
         tempoStatusView = root.findViewById(R.id.textTempoStatus)
         audioButton = root.findViewById<Button>(R.id.btnAudioPermission)?.also { btn ->
+            attachGlassPressSpring(btn)
             btn.setOnClickListener {
                 if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     showToast("Audio response is enabled.")
@@ -445,6 +446,7 @@ class MainActivity : Activity() {
         }
         bindQuickMoods(root)
         val toggleAdvancedBtn = root.findViewById<Button>(R.id.btnToggleAdvancedFluid)
+        toggleAdvancedBtn?.let { attachGlassPressSpring(it) }
         toggleAdvancedBtn?.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             advancedFluidExpanded = !advancedFluidExpanded
@@ -468,23 +470,38 @@ class MainActivity : Activity() {
     }
 
     private fun bindOverlaysPage(root: View) {
-        root.findViewById<Button>(R.id.btnPinWidget)?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            requestPinHomeWidget()
+        root.findViewById<Button>(R.id.btnPinWidget)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                requestPinHomeWidget()
+            }
         }
-        root.findViewById<Button>(R.id.btnLaunchDeskMode)?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            startActivity(Intent(this, DeskModeActivity::class.java))
+        root.findViewById<Button>(R.id.btnLaunchDeskMode)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                startActivity(Intent(this, DeskModeActivity::class.java))
+            }
         }
-        root.findViewById<Button>(R.id.btnDreamSettings)?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }
-                .onFailure {
-                    showToast("Open Android Settings → Display → Screen saver and choose Diffuse Desk Stand.")
-                }
+        root.findViewById<Button>(R.id.btnDreamSettings)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }
+                    .onFailure {
+                        showToast("Open Android Settings → Display → Screen saver and choose Diffuse Desk Stand.")
+                    }
+            }
         }
-        root.findViewById<Button>(R.id.btnWhitelist)?.setOnClickListener { showAppFilterDialog(allowList = true) }
-        root.findViewById<Button>(R.id.btnBlacklist)?.setOnClickListener { showAppFilterDialog(allowList = false) }
+        root.findViewById<Button>(R.id.btnWhitelist)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { showAppFilterDialog(allowList = true) }
+        }
+        root.findViewById<Button>(R.id.btnBlacklist)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { showAppFilterDialog(allowList = false) }
+        }
         updateSourceButtonLabels()
     }
 
@@ -492,18 +509,31 @@ class MainActivity : Activity() {
         permissionStatus = root.findViewById(R.id.textPermissionStatus)
         batteryStatusView = root.findViewById(R.id.textBatteryStatus)
         notificationButton = root.findViewById<Button>(R.id.btnNotifPerm)?.also { btn ->
+            attachGlassPressSpring(btn)
             btn.setOnClickListener { openNotificationAccessSettings() }
         }
-        root.findViewById<Button>(R.id.btnTestChargePulse)?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            sendBroadcast(Intent(DiffuseWallpaperService.ACTION_CHARGE_PULSE).setPackage(packageName))
-            previewView.triggerPulse(1.25f)
-            previewShowcase.triggerPulse(1.25f)
-            showToast("Charging pulse sent to live wallpaper")
+        root.findViewById<Button>(R.id.btnTestChargePulse)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                sendBroadcast(Intent(DiffuseWallpaperService.ACTION_CHARGE_PULSE).setPackage(packageName))
+                previewView.triggerPulse(1.25f)
+                previewShowcase.triggerPulse(1.25f)
+                showToast("Charging pulse sent to live wallpaper")
+            }
         }
-        root.findViewById<Button>(R.id.btnSavePreset)?.setOnClickListener { showSavePresetDialog() }
-        root.findViewById<Button>(R.id.btnLoadPreset)?.setOnClickListener { showLoadPresetDialog() }
-        root.findViewById<Button>(R.id.btnResetAll)?.setOnClickListener { confirmReset() }
+        root.findViewById<Button>(R.id.btnSavePreset)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { showSavePresetDialog() }
+        }
+        root.findViewById<Button>(R.id.btnLoadPreset)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { showLoadPresetDialog() }
+        }
+        root.findViewById<Button>(R.id.btnResetAll)?.let { btn ->
+            attachGlassPressSpring(btn)
+            btn.setOnClickListener { confirmReset() }
+        }
         refreshPermissionState()
         refreshBatteryStatus()
     }
@@ -640,6 +670,7 @@ class MainActivity : Activity() {
         })
         var downX = 0f
         var downY = 0f
+        val maxTiltPx = dp(8).toFloat()
         target.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -647,10 +678,19 @@ class MainActivity : Activity() {
                     downY = event.y
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = abs(event.x - downX)
-                    val dy = abs(event.y - downY)
-                    if (dx > dp(12) && dx > dy) {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (abs(dx) > dp(12) && abs(dx) > abs(dy)) {
                         target.parent?.requestDisallowInterceptTouchEvent(true)
+                        if (target === stylePreviewCard) {
+                            target.translationX = (dx * 0.08f).coerceIn(-maxTiltPx, maxTiltPx)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (target === stylePreviewCard && target.translationX != 0f) {
+                        target.animate().cancel()
+                        target.animate().translationX(0f).setDuration(190L).setInterpolator(tabEase).start()
                     }
                 }
             }
@@ -1947,6 +1987,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         activityResumed = false
         liveDotPulse?.cancel()
+        for (dot in styleDotViews) (dot.tag as? android.animation.ValueAnimator)?.cancel()
         previewShowcase.onPause()
         previewView.onPause()
         super.onPause()
