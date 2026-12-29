@@ -80,15 +80,6 @@ class DiffuseWallpaperService : WallpaperService() {
 
         @Volatile var liveRenderScalePercent: Int = 100
             private set
-
-        // Shared LITTLE-core background worker across all engine instances (preview + home screen)
-        // so album-art Kawase blur builds never wake big CPU cores or spawn extra idle threads.
-        private val sharedFieldExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-            Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                runnable.run()
-            }, "diffuse-field-worker").apply { isDaemon = true }
-        }
     }
 
     inner class DiffuseEngine : Engine(),
@@ -122,8 +113,10 @@ class DiffuseWallpaperService : WallpaperService() {
         // --- SURGE & CHARGING PULSE LOGIC ---
         private var surgeProgress = 0f
         private var chargePulseProgress = 0f
-        private val chargePulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            isDither = true
+        private val chargePulsePaint by lazy {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                isDither = true
+            }
         }
         private val surgeReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -245,9 +238,11 @@ class DiffuseWallpaperService : WallpaperService() {
         private var centerArtScale = 1.0f
         private var centerArtBitmap: Bitmap? = null
         private var lastProcessedArt: Bitmap? = null
-        private val centerArtPaint = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
+        private val centerArtPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+            }
         }
 
         // --- RAIN / DROPLET CONFIG ---
@@ -290,26 +285,34 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
-        // WIDGET PAINTS
-        private val titlePaint = Paint().apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        // WIDGET PAINTS (lazy so native SkPaint memory stays zero when Now Playing overlay is off)
+        private val titlePaint by lazy {
+            Paint().apply {
+                color = Color.WHITE
+                textAlign = Paint.Align.CENTER
+                isAntiAlias = true
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
         }
-        private val artistPaint = Paint().apply {
-            color = Color.LTGRAY
-            textAlign = Paint.Align.CENTER
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        private val artistPaint by lazy {
+            Paint().apply {
+                color = Color.LTGRAY
+                textAlign = Paint.Align.CENTER
+                isAntiAlias = true
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            }
         }
-        private val artPaint = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
+        private val artPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+            }
         }
-        private val artFadePaint = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
+        private val artFadePaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+            }
         }
 
         // PHYSICS
@@ -333,8 +336,7 @@ class DiffuseWallpaperService : WallpaperService() {
         }
 
         // VIGNETTE (zero-VRAM cached GPU RadialGradient shader)
-        private val vignettePaint = Paint().apply { isDither = true }
-        private val vignetteDrawPaint = Paint().apply { isDither = true }
+        private val vignettePaint by lazy { Paint().apply { isDither = true } }
         private var vignetteBitmap: Bitmap? = null
         private var vignetteShader: RadialGradient? = null
         private var vignetteShaderW = 0
@@ -521,11 +523,6 @@ class DiffuseWallpaperService : WallpaperService() {
         private var ogFieldShader: BitmapShader? = null
         private var ogOldFieldShaderBitmap: Bitmap? = null
         private var ogOldFieldShader: BitmapShader? = null
-        private val idleFieldPaint = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
-            isDither = true
-        }
         private var idleFieldBitmap: Bitmap? = null
         private var idleFieldColors: List<Int> = emptyList()
         private val ogFieldPaint = Paint().apply {
@@ -547,8 +544,8 @@ class DiffuseWallpaperService : WallpaperService() {
         // 1 = fully new. Advances in real seconds so the fade is the same length on any refresh rate.
         private var ogFadeProgress = 1f
         private var ogFadeSeconds = 1.6f
-        // Field builds run on the shared LITTLE-core daemon worker so they never stall doFrame.
-        private val ogFieldExecutor = sharedFieldExecutor
+        // Field builds run on the shared LITTLE-core daemon worker in DiffuseFieldBuilder.
+        private val ogFieldExecutor = DiffuseFieldBuilder.fieldExecutor
         private val ogFieldHandler = Handler(Looper.getMainLooper())
         private var ogFieldBuilding: Any? = null
         @Volatile private var ogFieldGeneration = 0L
@@ -561,20 +558,26 @@ class DiffuseWallpaperService : WallpaperService() {
         // to 8x8 before upsampling, 256px RGBA_F16 + FILTER_MODE_LINEAR is mathematically lossless
         // for the blur spectrum while staying 4x smaller (512 KB, L2-cache resident on mobile GPUs).
         private val ogFieldPx = 256            // resolution of the soft color field
-        private val ogBlendPaint = Paint().apply { isAntiAlias = true; isFilterBitmap = true }
-        private val ogBackdropPaint = Paint().apply {
-            isAntiAlias = true
-            isFilterBitmap = true
-            isDither = true
+        private val ogBlendPaint by lazy { Paint().apply { isAntiAlias = true; isFilterBitmap = true } }
+        private val ogBackdropPaint by lazy {
+            Paint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+                isDither = true
+            }
         }
-        private val ogOverlayPaint = Paint().apply {
-            isAntiAlias = false
-            isDither = true
+        private val ogOverlayPaint by lazy {
+            Paint().apply {
+                isAntiAlias = false
+                isDither = true
+            }
         }
-        private val ogScrimPaint = Paint().apply {
-            isAntiAlias = false
-            isDither = true
-            color = Color.BLACK
+        private val ogScrimPaint by lazy {
+            Paint().apply {
+                isAntiAlias = false
+                isDither = true
+                color = Color.BLACK
+            }
         }
         private var meshBitmap: Bitmap? = null
         private var meshCanvas: Canvas? = null
@@ -583,10 +586,12 @@ class DiffuseWallpaperService : WallpaperService() {
         private var lastTime = 0L
         private var frames = 0
         private var fps = 0
-        private val debugPaint = Paint().apply {
-            color = Color.GREEN
-            textSize = 60f
-            style = Paint.Style.FILL
+        private val debugPaint by lazy {
+            Paint().apply {
+                color = Color.GREEN
+                textSize = 60f
+                style = Paint.Style.FILL
+            }
         }
 
         // PAINTS ARRAY
@@ -684,12 +689,12 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
                 centerArtBitmap = null
                 ogBackdropBitmap?.recycle()
-                // Drop pending main-thread publishes before recycling this engine's targets.
-                // (sharedFieldExecutor stays alive for other engine instances.)
+                // Drop pending main-thread publishes; shared fields from DiffuseFieldBuilder are
+                // released via nulling (never recycled manually since previews may still sample them).
                 ogFieldHandler.removeCallbacksAndMessages(null)
                 ogFieldBuilding = null
-                ogFieldNew?.recycle()
-                ogFieldOld?.recycle()
+                ogFieldNew = null
+                ogFieldOld = null
                 ogFieldBlend?.recycle()
                 idleFieldBitmap?.recycle()
                 ogFieldShaderBitmap = null
@@ -972,7 +977,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private fun buildVignetteBitmap(width: Int, height: Int): Bitmap? {
             if (width <= 0 || height <= 0) return null
             val radius = hypot(width.toDouble(), height.toDouble()).toFloat() / 1.2f
-            vignetteDrawPaint.shader = android.graphics.RadialGradient(
+            vignettePaint.shader = android.graphics.RadialGradient(
                 width / 2f, height / 2f, radius,
                 intArrayOf(Color.TRANSPARENT, Color.BLACK),
                 floatArrayOf(0.4f, 1.0f),
@@ -980,10 +985,10 @@ class DiffuseWallpaperService : WallpaperService() {
             )
             return try {
                 Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-                    Canvas(it).drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignetteDrawPaint)
+                    Canvas(it).drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignettePaint)
                 }
             } finally {
-                vignetteDrawPaint.shader = null
+                vignettePaint.shader = null
             }
         }
 
@@ -1306,7 +1311,6 @@ class DiffuseWallpaperService : WallpaperService() {
                 if (ogFadeProgress < 1f) {
                     ogFadeProgress = (ogFadeProgress + dtSec / ogFadeSeconds).coerceAtMost(1f)
                     if (ogFadeProgress == 1f) {
-                        ogFieldOld?.recycle()
                         ogFieldOld = null
                         ogOldFieldShaderBitmap = null
                         ogOldFieldShader = null
@@ -1874,20 +1878,15 @@ class DiffuseWallpaperService : WallpaperService() {
             val generation = ++ogFieldGeneration
             ogFieldExecutor.execute {
                 if (engineDestroyed || generation != ogFieldGeneration) return@execute
-                val next = if (artToBlur != null && !artToBlur.isRecycled) {
-                    buildOgField(artToBlur)
-                } else {
-                    DiffuseFieldBuilder.buildIdleField(fallbackColors, ogFieldPx)
-                }
+                val next = DiffuseFieldBuilder.getOrBuildSharedField(targetKey, artToBlur, fallbackColors, ogFieldPx)
                 ogFieldHandler.post {
                     if (engineDestroyed || generation != ogFieldGeneration) {
-                        next?.recycle()
                         if (generation == ogFieldGeneration) ogFieldBuilding = null
                         return@post
                     }
                     ogFieldBuilding = null
                     if (next == null) return@post
-                    if (artToBlur != null && artToBlur.isRecycled) { next.recycle(); return@post }
+                    if (artToBlur != null && artToBlur.isRecycled) return@post
                     val previous = ogFieldNew
                     val older = ogFieldOld
                     val start = if (previous != null && older != null && ogFadeProgress < 1f) {
@@ -1898,8 +1897,6 @@ class DiffuseWallpaperService : WallpaperService() {
                         c.drawBitmap(previous, 0f, 0f, ogBlendPaint)
                         snapshot
                     } else previous ?: ensureIdleField()?.copy(Bitmap.Config.RGBA_F16, false)
-                    if (older !== start && older !== previous) older?.recycle()
-                    if (previous !== start) previous?.recycle()
                     ogFieldOld = start
                     ogFieldNew = next
                     ogFieldSource = targetKey

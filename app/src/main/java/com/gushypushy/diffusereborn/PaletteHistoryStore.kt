@@ -27,7 +27,7 @@ object PaletteHistoryStore {
     private const val KEY_HISTORY = "history_v1"
     private const val KEY_PINNED = "pinned_v1"
     const val MAX_HISTORY = 12
-    private const val ART_CACHE_PX = 160
+    private const val ART_CACHE_PX = 128
 
     private val lock = Any()
     private var loaded = false
@@ -126,9 +126,9 @@ object PaletteHistoryStore {
             if (scaledArt != null) {
                 artCache[id] = scaledArt
                 while (artCache.size > MAX_HISTORY) {
-                    val eldestKey = artCache.entries.firstOrNull()?.key ?: break
-                    if (eldestKey == pinnedSnapshot?.id) break
-                    artCache.remove(eldestKey)
+                    val pinnedId = pinnedSnapshot?.id
+                    val evictKey = artCache.keys.firstOrNull { it != pinnedId } ?: break
+                    artCache.remove(evictKey)
                 }
             }
             // Refresh pinned artwork cache if the user pinned this track before restart.

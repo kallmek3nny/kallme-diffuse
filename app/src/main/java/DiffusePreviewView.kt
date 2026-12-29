@@ -47,14 +47,8 @@ class DiffusePreviewView @JvmOverloads constructor(
             "beat", "sat", "bright", "hue_shift"
         )
 
-        // Shared blurred-field cache on a LITTLE-core background thread so preview blur work
-        // never wakes high-power performance CPU cores or duplicates Kawase work across views.
-        private val fieldExecutor = Executors.newSingleThreadExecutor { runnable ->
-            Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                runnable.run()
-            }, "diffuse-preview-field").apply { isDaemon = true }
-        }
+        // Reuse the process-wide LITTLE-core worker & shared RGBA_F16 Kawase field cache in
+        // DiffuseFieldBuilder so previews/Desk Stand never duplicate wallpaper blur builds or threads.
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var cachedFieldKey: Any? = null
         @Volatile private var buildingFieldKey: Any? = null
@@ -72,13 +66,9 @@ class DiffusePreviewView @JvmOverloads constructor(
 
             buildingFieldKey = key
             val gen = ++buildGeneration
-            fieldExecutor.execute {
+            DiffuseFieldBuilder.fieldExecutor.execute {
                 if (gen != buildGeneration) return@execute
-                val built = if (art != null && !art.isRecycled) {
-                    DiffuseFieldBuilder.buildField(art, PREVIEW_FIELD_PX)
-                } else {
-                    DiffuseFieldBuilder.buildIdleField(fallbackColors, PREVIEW_FIELD_PX)
-                }
+                val built = DiffuseFieldBuilder.getOrBuildSharedField(key, art, fallbackColors, PREVIEW_FIELD_PX)
                 mainHandler.post {
                     if (gen != buildGeneration) {
                         if (gen == buildGeneration) buildingFieldKey = null

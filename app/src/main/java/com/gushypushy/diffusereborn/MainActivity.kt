@@ -94,6 +94,8 @@ class MainActivity : Activity() {
     private lateinit var btnUnpinVibe: TextView
     private lateinit var topAuraGlow: View
     private lateinit var albumArtHalo: View
+    private lateinit var setWallpaperButton: Button
+    private var essentialsHintView: TextView? = null
     private var lastHistoryVersion = -1L
     private var activeTabIndex = 0
     private var activityResumed = false
@@ -263,6 +265,8 @@ class MainActivity : Activity() {
         btnUnpinVibe = findViewById(R.id.btnUnpinVibe)
         topAuraGlow = findViewById(R.id.topAuraGlow)
         albumArtHalo = findViewById(R.id.albumArtHalo)
+        setWallpaperButton = findViewById(R.id.btnSetWallpaper)
+        essentialsHintView = findViewById(R.id.textEssentialsHint)
         PaletteHistoryStore.ensureLoaded(this)
 
         // Lock both preview surfaces to exact 120 Hz LTPO divisors:
@@ -987,6 +991,7 @@ class MainActivity : Activity() {
                     prefs.edit().putInt(setting.key, setting.defaultValue).apply()
                     styleSliderValuePill(value, setting.defaultValue, setting.defaultValue)
                     setActiveMoodChip(null)
+                    updateCustomizedSliderHint()
                     if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
                     showToast("${setting.label} reset")
                 }
@@ -1003,6 +1008,7 @@ class MainActivity : Activity() {
                         lastTrackedProgress = progress
                         prefs.edit().putInt(setting.key, progress).apply()
                         if (activeMoodLabel != null) setActiveMoodChip(null)
+                        updateCustomizedSliderHint()
                         if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
                     }
                 }
@@ -1073,6 +1079,28 @@ class MainActivity : Activity() {
         refreshTransitionSelection()
         refreshBatteryStatus()
         updateSourceButtonLabels()
+        updateCustomizedSliderHint()
+    }
+
+    private fun updateCustomizedSliderHint() {
+        val hint = essentialsHintView ?: return
+        var customized = 0
+        for (setting in sliderSettings) {
+            val current = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
+            if (current != setting.defaultValue) customized++
+        }
+        hint.text = if (customized > 0) {
+            "$customized tuned · tap pill to reset"
+        } else {
+            "Tap value to reset"
+        }
+    }
+
+    private fun refreshWallpaperStatus() {
+        val isActive = runCatching {
+            WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName
+        }.getOrDefault(false)
+        setWallpaperButton.text = if (isActive) "Wallpaper active  ✓" else "Set as live wallpaper"
     }
 
     private fun refreshBatteryStatus() {
@@ -1699,6 +1727,7 @@ class MainActivity : Activity() {
         syncShowcasePlayback()
         refreshStyleSelection()
         refreshPermissionState()
+        refreshWallpaperStatus()
     }
 
     override fun onPause() {

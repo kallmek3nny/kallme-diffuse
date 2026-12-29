@@ -48,6 +48,7 @@ internal class DeskModeController(
     private val batteryPill: TextView = root.findViewById(R.id.dreamBatteryPill)
     private val styleBadge: TextView = root.findViewById(R.id.dreamStyleBadge)
     private val albumArtView: ImageView = root.findViewById(R.id.dreamAlbumArt)
+    private val albumArtHalo: View? = root.findViewById(R.id.dreamAlbumArtHalo)
     private val titleView: TextView = root.findViewById(R.id.dreamTrackTitle)
     private val artistView: TextView = root.findViewById(R.id.dreamTrackArtist)
     private val swatchesRow: LinearLayout = root.findViewById(R.id.dreamSwatches)
@@ -59,6 +60,7 @@ internal class DeskModeController(
     private var lastArtwork: Bitmap? = null
     private var lastPalette: List<Int> = emptyList()
     private var lastAccent = 0
+    private var lastIsPlaying: Boolean? = null
 
     private val metadataAndBatteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -146,12 +148,39 @@ internal class DeskModeController(
         ViewCompat.requestApplyInsets(contentHost)
     }
 
+    private fun attachSpringPress(target: View) {
+        target.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(85L).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(170L).start()
+                }
+            }
+            false
+        }
+    }
+
     private fun bindInteractions() {
-        root.findViewById<View>(R.id.btnDreamClose).setOnClickListener { v ->
+        val closeBtn = root.findViewById<View>(R.id.btnDreamClose)
+        val prevBtn = root.findViewById<View>(R.id.btnDreamPrev)
+        val nextBtn = root.findViewById<View>(R.id.btnDreamNext)
+        val cycleBtn = root.findViewById<View>(R.id.btnDreamCycleStyle)
+        attachSpringPress(closeBtn)
+        attachSpringPress(prevBtn)
+        attachSpringPress(playPauseBtn)
+        attachSpringPress(nextBtn)
+        attachSpringPress(cycleBtn)
+        attachSpringPress(styleBadge)
+
+        closeBtn.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             onRequestExit()
         }
-        root.findViewById<View>(R.id.btnDreamPrev).setOnClickListener { v ->
+        prevBtn.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             MusicListenerService.previous()
         }
@@ -159,7 +188,7 @@ internal class DeskModeController(
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             MusicListenerService.togglePause()
         }
-        root.findViewById<View>(R.id.btnDreamNext).setOnClickListener { v ->
+        nextBtn.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             MusicListenerService.next()
         }
@@ -167,7 +196,7 @@ internal class DeskModeController(
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             stepStyle(forward = true)
         }
-        root.findViewById<View>(R.id.btnDreamCycleStyle).setOnClickListener(cycleNextStyle)
+        cycleBtn.setOnClickListener(cycleNextStyle)
         styleBadge.setOnClickListener(cycleNextStyle)
 
         val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -275,7 +304,10 @@ internal class DeskModeController(
             pinned != null -> if (pinned.artist.isNotBlank()) "Pinned  ·  ${pinned.artist}" else "Pinned vibe"
             else -> "Play music to mirror its palette"
         }
-        playPauseBtn.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        if (isPlaying != lastIsPlaying) {
+            lastIsPlaying = isPlaying
+            playPauseBtn.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        }
 
         val bpm = AdaptiveTempoTracker.liveBpm
         styleBadge.text = when {
@@ -295,6 +327,7 @@ internal class DeskModeController(
             else albumArtView.setImageBitmap(art)
             lastArtwork = art
         }
+        albumArtHalo?.alpha = if (art == null) 0f else 0.85f
         albumArtView.alpha = if (art == null) 0.65f else 1f
 
         val colors = pinned?.colors ?: MusicListenerService.currentColors
@@ -306,6 +339,25 @@ internal class DeskModeController(
         if (accent != lastAccent) {
             lastAccent = accent
             nowPlayingCard.setGlassAccent(accent)
+            val r = (255 * 0.72f + android.graphics.Color.red(accent) * 0.28f).toInt().coerceIn(0, 255)
+            val g = (255 * 0.72f + android.graphics.Color.green(accent) * 0.28f).toInt().coerceIn(0, 255)
+            val b = (255 * 0.72f + android.graphics.Color.blue(accent) * 0.28f).toInt().coerceIn(0, 255)
+            styleBadge.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(android.graphics.Color.argb(42, r, g, b))
+                setStroke(dp(1), android.graphics.Color.argb(106, r, g, b))
+            }
+            albumArtHalo?.background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(34).toFloat()
+                setColors(
+                    intArrayOf(
+                        android.graphics.Color.argb(124, android.graphics.Color.red(accent), android.graphics.Color.green(accent), android.graphics.Color.blue(accent)),
+                        android.graphics.Color.TRANSPARENT
+                    )
+                )
+            }
         }
     }
 

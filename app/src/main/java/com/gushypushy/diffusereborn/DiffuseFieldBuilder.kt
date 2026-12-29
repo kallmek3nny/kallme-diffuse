@@ -24,6 +24,60 @@ import kotlin.math.sin
  */
 internal object DiffuseFieldBuilder {
 
+    // Single process-wide LITTLE-core daemon executor shared across Wallpaper, Settings Preview,
+    // and Desk Stand so album-art Kawase blur passes never wake performance cores or duplicate work.
+    val fieldExecutor: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                runnable.run()
+            }, "diffuse-field-worker").apply { isDaemon = true }
+        }
+
+    private val sharedCacheLock = Any()
+    private var sharedKeyA: Any? = null
+    private var sharedPxA: Int = 0
+    private var sharedBmpA: Bitmap? = null
+    private var sharedKeyB: Any? = null
+    private var sharedPxB: Int = 0
+    private var sharedBmpB: Bitmap? = null
+
+    /**
+     * Returns an immutable cached RGBA_F16 Kawase field for `(key, fieldPx)` if already built by
+     * another consumer (e.g. wallpaper + preview + Desk Stand), otherwise builds and caches it.
+     * Callers MUST NOT call `recycle()` on the returned shared bitmap; bounded 2-slot eviction +
+     * Android's NativeAllocationRegistry reclaim superseded 512 KB fields automatically.
+     */
+    fun getOrBuildSharedField(
+        key: Any,
+        art: Bitmap?,
+        fallbackColors: List<Int>,
+        fieldPx: Int
+    ): Bitmap? {
+        synchronized(sharedCacheLock) {
+            if (sharedKeyA == key && sharedPxA == fieldPx && sharedBmpA?.isRecycled == false) {
+                return sharedBmpA
+            }
+            if (sharedKeyB == key && sharedPxB == fieldPx && sharedBmpB?.isRecycled == false) {
+                return sharedBmpB
+            }
+        }
+        val built = if (art != null && !art.isRecycled) {
+            buildField(art, fieldPx)
+        } else {
+            buildIdleField(fallbackColors, fieldPx)
+        } ?: return null
+        synchronized(sharedCacheLock) {
+            sharedKeyB = sharedKeyA
+            sharedPxB = sharedPxA
+            sharedBmpB = sharedBmpA
+            sharedKeyA = key
+            sharedPxA = fieldPx
+            sharedBmpA = built
+        }
+        return built
+    }
+
     // Used only before any real album palette has been extracted (when MusicListenerService still
     // holds its initial all-LTGRAY placeholder), so browsing styles before playing music looks rich.
     private val DEFAULT_AMBIENT_PALETTE = listOf(
