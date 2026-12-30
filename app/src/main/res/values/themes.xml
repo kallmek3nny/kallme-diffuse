@@ -6,8 +6,11 @@
         <item name="colorSecondary">@color/samsung_blue</item>
         <item name="colorSecondaryVariant">@color/oneui_surface_dark</item>
         <item name="colorOnSecondary">@color/white</item>
+        <item name="android:windowBackground">#FF07090F</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>

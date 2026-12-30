@@ -358,6 +358,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private var compiledStyle: RenderStyle? = null
         private var currentTransitionStyle: TransitionStyle = TransitionStyle.CROSSFADE
         private var ogRuntimeShader: android.graphics.RuntimeShader? = null
+        private val ogShaderCache = java.util.EnumMap<RenderStyle, Any>(RenderStyle::class.java)
         private var ogUniformsDirty = true
         private var ogBoundField: BitmapShader? = null
         private var ogBoundOldField: BitmapShader? = null
@@ -537,6 +538,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogBoundField = null
                 ogBoundOldField = null
                 ogRuntimeShader = null
+                ogShaderCache.clear()
                 shaderRenderNode?.discardDisplayList()
                 shaderRenderNode = null
                 shaderLayerW = 0
@@ -757,6 +759,7 @@ class DiffuseWallpaperService : WallpaperService() {
             val frequency = 1f + prefs.getIntCompat("fluid_frequency", 15) / 100f * 2f
             if (detail != fluidComplexity || persistence != fluidPersistence || frequency != fluidFrequency) {
                 ogRuntimeShader = null
+                ogShaderCache.clear()
                 compiledStyle = null
                 ogWarpFailed = false
             }
@@ -1357,13 +1360,14 @@ class DiffuseWallpaperService : WallpaperService() {
             fieldMix: Float
         ) {
             val shader = ogRuntimeShader?.takeIf { compiledStyle == currentStyle }
-                ?: android.graphics.RuntimeShader(
-                    currentStyle.buildAgsl(
-                        noiseLayers = fluidComplexity.toInt(),
-                        persistence = fluidPersistence,
-                        frequency = fluidFrequency
-                    )
-                ).also {
+                ?: ((ogShaderCache[currentStyle] as? android.graphics.RuntimeShader)
+                    ?: android.graphics.RuntimeShader(
+                        currentStyle.buildAgsl(
+                            noiseLayers = fluidComplexity.toInt(),
+                            persistence = fluidPersistence,
+                            frequency = fluidFrequency
+                        )
+                    ).also { ogShaderCache[currentStyle] = it }).also {
                     ogRuntimeShader = it
                     compiledStyle = currentStyle
                     ogBoundField = null

@@ -218,14 +218,15 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
 
         setContentView(R.layout.activity_main)
+        // Drop the cold-start dark window background once laid out since previewView paints an
+        // opaque full-screen quad every frame (saves 1 full 1080x2340 overdraw pass per frame).
+        window.decorView.post { window.setBackgroundDrawable(null) }
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         mainScroll = findViewById(R.id.mainScroll)
         mainContainer = findViewById(R.id.mainContainer)
@@ -1850,22 +1851,23 @@ class MainActivity : Activity() {
         val labels = apps.map { it.label }.toTypedArray()
         val title = if (allowList) "Allow music from" else "Block music from"
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(title)
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                val packageName = apps[which].packageName
-                if (isChecked) selected.add(packageName) else selected.remove(packageName)
-            }
-            .setNeutralButton("Clear") { _, _ ->
-                prefs.edit().remove(settingKey).apply()
-                updateSourceButtonLabels()
-            }
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
-                prefs.edit().putStringSet(settingKey, selected.toSet()).apply()
-                updateSourceButtonLabels()
-            }
-            .show()
+        showGlassDialog(
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title)
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                    val packageName = apps[which].packageName
+                    if (isChecked) selected.add(packageName) else selected.remove(packageName)
+                }
+                .setNeutralButton("Clear") { _, _ ->
+                    prefs.edit().remove(settingKey).apply()
+                    updateSourceButtonLabels()
+                }
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save") { _, _ ->
+                    prefs.edit().putStringSet(settingKey, selected.toSet()).apply()
+                    updateSourceButtonLabels()
+                }
+        )
     }
 
     private fun loadLaunchableApps(): List<LaunchableApp> {
@@ -1907,12 +1909,13 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(10), dp(20), dp(4))
             addView(input)
         }
-        dialogBuilder
-            .setTitle("Save current settings")
-            .setView(wrapper)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ -> savePreset(input.text.toString()) }
-            .show()
+        showGlassDialog(
+            dialogBuilder
+                .setTitle("Save current settings")
+                .setView(wrapper)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save") { _, _ -> savePreset(input.text.toString()) }
+        )
     }
 
     private fun savePreset(name: String) {
@@ -1941,11 +1944,12 @@ class MainActivity : Activity() {
             return
         }
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Load preset")
-            .setItems(names.toTypedArray()) { _, which -> loadPreset(store.getString(names[which], null)) }
-            .setNegativeButton("Cancel", null)
-            .show()
+        showGlassDialog(
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Load preset")
+                .setItems(names.toTypedArray()) { _, which -> loadPreset(store.getString(names[which], null)) }
+                .setNegativeButton("Cancel", null)
+        )
     }
 
     private fun loadPreset(jsonText: String?) {
@@ -1972,18 +1976,25 @@ class MainActivity : Activity() {
     }
 
     private fun confirmReset() {
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Reset settings?")
-            .setMessage("All wallpaper settings and app filters will return to their defaults. Saved presets will stay available.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Reset") { _, _ ->
-                prefs.edit().clear().apply()
-                setActiveMoodChip(null)
-                refreshSettingsControls()
-                refreshPermissionState()
-                showToast("Settings reset.")
-            }
-            .show()
+        showGlassDialog(
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Reset settings?")
+                .setMessage("All wallpaper settings and app filters will return to their defaults. Saved presets will stay available.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset") { _, _ ->
+                    prefs.edit().clear().apply()
+                    setActiveMoodChip(null)
+                    refreshSettingsControls()
+                    refreshPermissionState()
+                    showToast("Settings reset.")
+                }
+        )
+    }
+
+    private fun showGlassDialog(builder: AlertDialog.Builder) {
+        val dialog = builder.create()
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.liquid_glass_dialog_bg)
     }
 
     override fun onStart() {

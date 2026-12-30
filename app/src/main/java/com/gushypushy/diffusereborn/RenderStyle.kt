@@ -672,6 +672,9 @@ private const val SHARED_HEADER = """
     }
 
     float2 rotVec(float2 v) {
+        if (rotation.y == 0.0) {
+            return v;
+        }
         return float2(rotation.x * v.x - rotation.y * v.y,
                       rotation.y * v.x + rotation.x * v.y);
     }

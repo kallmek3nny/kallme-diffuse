@@ -175,6 +175,7 @@ class DiffusePreviewView @JvmOverloads constructor(
 
     // AGSL RuntimeShader state (API 33+)
     private var runtimeShader: android.graphics.RuntimeShader? = null
+    private val shaderCache = java.util.EnumMap<RenderStyle, Any>(RenderStyle::class.java)
     private var uniformsDirty = true
     private var settingsDirty = false
     private var shaderFailed = false
@@ -237,6 +238,7 @@ class DiffusePreviewView @JvmOverloads constructor(
             listenerRegistered = false
         }
         runtimeShader = null
+        shaderCache.clear()
         compiledStyle = null
         boundField = null
         boundOldField = null
@@ -328,6 +330,7 @@ class DiffusePreviewView @JvmOverloads constructor(
         val frequency = 1f + prefs.getIntCompat("fluid_frequency", 15) / 100f * 2f
         if (detail != fluidComplexity || persistence != fluidPersistence || frequency != fluidFrequency) {
             runtimeShader = null
+            shaderCache.clear()
             compiledStyle = null
             shaderFailed = false
         }
@@ -505,13 +508,14 @@ class DiffusePreviewView @JvmOverloads constructor(
         borderValue: Float
     ) {
         val shader = runtimeShader?.takeIf { compiledStyle == currentStyle }
-            ?: android.graphics.RuntimeShader(
-                currentStyle.buildAgsl(
-                    noiseLayers = fluidComplexity.toInt(),
-                    persistence = fluidPersistence,
-                    frequency = fluidFrequency
-                )
-            ).also {
+            ?: ((shaderCache[currentStyle] as? android.graphics.RuntimeShader)
+                ?: android.graphics.RuntimeShader(
+                    currentStyle.buildAgsl(
+                        noiseLayers = fluidComplexity.toInt(),
+                        persistence = fluidPersistence,
+                        frequency = fluidFrequency
+                    )
+                ).also { shaderCache[currentStyle] = it }).also {
                 runtimeShader = it
                 compiledStyle = currentStyle
                 boundField = null

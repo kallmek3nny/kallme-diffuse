@@ -2,8 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/rootFrame"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#07090F">
+    android:layout_height="match_parent">
 
     <!-- Full-screen live GPU shader backdrop (softly frosted via RenderEffect on API 31+, sharp in Peek Mode) -->
     <com.gushypushy.diffusereborn.DiffusePreviewView
