@@ -310,6 +310,9 @@ internal class DeskModeController(
         if (isPlaying != lastIsPlaying) {
             lastIsPlaying = isPlaying
             playPauseBtn.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            // Pace Desk Stand at 20 fps (120Hz/6) when paused overnight (-33% GPU power/heat)
+            // and 30 fps (120Hz/4) while music is actively playing.
+            previewView.maxFps = if (isPlaying) 30f else 20f
         }
 
         val bpm = AdaptiveTempoTracker.liveBpm

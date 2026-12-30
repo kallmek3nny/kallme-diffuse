@@ -20,10 +20,6 @@ class DeskModeActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = Color.TRANSPARENT
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.TRANSPARENT
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -32,6 +28,8 @@ class DeskModeActivity : Activity() {
         }
 
         setContentView(R.layout.dream_diffuse)
+        // Drop the cold-start dark window background once laid out (dreamPreview paints opaque full-screen).
+        window.decorView.post { window.setBackgroundDrawable(null) }
         controller = DeskModeController(
             context = this,
             root = findViewById(R.id.dreamRoot),

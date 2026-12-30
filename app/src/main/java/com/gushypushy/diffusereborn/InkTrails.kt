@@ -4,8 +4,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.SystemClock
-import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 internal class InkTrails {
     private companion object {
@@ -60,7 +60,7 @@ internal class InkTrails {
     fun move(x: Float, y: Float, eventTime: Long) {
         val dx = x - lastX
         val dy = y - lastY
-        val length = hypot(dx, dy)
+        val length = sqrt(dx * dx + dy * dy)
         if (length > 0f) {
             val ux = dx / length
             val uy = dy / length

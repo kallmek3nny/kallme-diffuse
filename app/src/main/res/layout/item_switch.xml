@@ -6,10 +6,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?android:attr/selectableItemBackground"
+    android:background="@drawable/liquid_row_ripple"
     android:gravity="center_vertical"
     android:orientation="horizontal"
+    android:paddingStart="6dp"
     android:paddingTop="12dp"
+    android:paddingEnd="6dp"
     android:paddingBottom="12dp">
 
     <LinearLayout

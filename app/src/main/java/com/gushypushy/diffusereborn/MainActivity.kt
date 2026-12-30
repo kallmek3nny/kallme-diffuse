@@ -98,6 +98,7 @@ class MainActivity : Activity() {
     private lateinit var albumArtHalo: View
     private lateinit var setWallpaperButton: Button
     private var essentialsHintView: TextView? = null
+    private var tuneResetHintView: TextView? = null
     private var lastHistoryVersion = -1L
     private var activeTabIndex = 0
     private var activityResumed = false
@@ -429,6 +430,7 @@ class MainActivity : Activity() {
 
     private fun bindTunePage(root: View) {
         tempoStatusView = root.findViewById(R.id.textTempoStatus)
+        tuneResetHintView = root.findViewById(R.id.textTuneResetHint)
         audioButton = root.findViewById<Button>(R.id.btnAudioPermission)?.also { btn ->
             attachGlassPressSpring(btn)
             btn.setOnClickListener {
@@ -1353,24 +1355,27 @@ class MainActivity : Activity() {
     }
 
     private fun updateCustomizedSliderHint() {
-        val hint = essentialsHintView ?: return
         var customized = 0
         for (setting in sliderSettings) {
             val current = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
             if (current != setting.defaultValue) customized++
         }
-        if (customized > 0) {
-            hint.text = "$customized tuned · reset"
-            hint.setTextColor(0xC8FFFFFF.toInt())
-            hint.setOnClickListener {
-                hint.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                confirmReset()
+        val targets = arrayOf(essentialsHintView, tuneResetHintView)
+        for (hint in targets) {
+            if (hint == null) continue
+            if (customized > 0) {
+                hint.text = "$customized tuned · reset"
+                hint.setTextColor(0xC8FFFFFF.toInt())
+                hint.setOnClickListener {
+                    hint.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    confirmReset()
+                }
+            } else {
+                hint.text = "Tap value to reset"
+                hint.setTextColor(0x60FFFFFF.toInt())
+                hint.setOnClickListener(null)
+                hint.isClickable = false
             }
-        } else {
-            hint.text = "Tap value to reset"
-            hint.setTextColor(0x60FFFFFF.toInt())
-            hint.setOnClickListener(null)
-            hint.isClickable = false
         }
     }
 

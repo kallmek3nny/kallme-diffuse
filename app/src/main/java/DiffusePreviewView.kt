@@ -205,6 +205,13 @@ class DiffusePreviewView @JvmOverloads constructor(
         isFilterBitmap = true
         isDither = true
     }
+    private val shaderLayerPaint = Paint().apply {
+        isAntiAlias = false
+        isFilterBitmap = true
+        isDither = true
+        // Offscreen RenderNode layer is 100% opaque; BlendMode.SRC skips reading old tile memory.
+        blendMode = android.graphics.BlendMode.SRC
+    }
     private val fallbackPaint = Paint().apply {
         isAntiAlias = true
         isDither = true
@@ -437,11 +444,15 @@ class DiffusePreviewView @JvmOverloads constructor(
         if (pinned != null) {
             val pinnedArt = PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
             val key: Any = pinnedArt ?: "pinned:${pinned.id}"
-            requestField(key, pinnedArt, pinned.colors)
+            if (cachedFieldKey != key || cachedArtField?.isRecycled != false) {
+                requestField(key, pinnedArt, pinned.colors)
+            }
         } else {
             val art = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
             if (art != null) {
-                requestField(art, art, effectiveColors)
+                if (cachedFieldKey !== art || cachedArtField?.isRecycled != false) {
+                    requestField(art, art, effectiveColors)
+                }
             } else if (cachedFieldKey is String && (cachedFieldKey as String).startsWith("pinned:")) {
                 requestField("idle:${effectiveColors.hashCode()}", null, effectiveColors)
             }
@@ -607,10 +618,9 @@ class DiffusePreviewView @JvmOverloads constructor(
                 shaderLayerH = targetH
             }
             val rc = node.beginRecording(targetW, targetH)
-            fieldPaint.shader = shader
-            fieldPaint.colorFilter = null
-            rc.drawRect(0f, 0f, drawW, drawH, fieldPaint)
-            fieldPaint.shader = null
+            shaderLayerPaint.shader = shader
+            rc.drawRect(0f, 0f, drawW, drawH, shaderLayerPaint)
+            shaderLayerPaint.shader = null
             node.endRecording()
 
             canvas.save()

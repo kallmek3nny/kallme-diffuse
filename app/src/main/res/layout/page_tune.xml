@@ -6,9 +6,34 @@
     android:orientation="vertical"
     android:visibility="gone">
 
-    <TextView
-        style="@style/SectionHeader"
-        android:text="Quick vibes" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:layout_marginBottom="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingEnd="4dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.18"
+            android:text="QUICK VIBES"
+            android:textColor="#86FFFFFF"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/textTuneResetHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Tap value to reset"
+            android:textColor="#60FFFFFF"
+            android:textSize="10.5sp" />
+    </LinearLayout>
 
     <HorizontalScrollView
         android:layout_width="match_parent"
