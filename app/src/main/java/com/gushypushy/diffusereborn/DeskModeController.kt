@@ -28,7 +28,7 @@ import kotlin.math.sin
  * Shared controller powering both [DiffuseDreamService] (Android Screen Saver) and
  * [DeskModeActivity] (on-demand Desk Stand launch from the app).
  *
- * Includes OLED burn-in pixel shift (slow ±10 dp drift every 12 s), live charging indicator,
+ * Includes OLED burn-in pixel shift (slow ±8 dp drift every 15 s), live charging indicator,
  * Liquid Glass Now Playing controls, swipe-to-cycle styles, and tap-to-pulse.
  */
 internal class DeskModeController(
@@ -78,7 +78,9 @@ internal class DeskModeController(
     private val periodicRefresh = object : Runnable {
         override fun run() {
             if (!started) return
-            refreshState()
+            // Metadata broadcasts update the card. Only BPM and the active style can change
+            // between broadcasts, so leave the title, album and palette views alone here.
+            refreshStyleBadge()
             applyBurnInShift()
             handler.postDelayed(this, 15_000L)
         }
@@ -90,8 +92,6 @@ internal class DeskModeController(
         previewView.maxFps = 30f
         installInsets()
         bindInteractions()
-        refreshState()
-        refreshBatteryNow()
     }
 
     fun start() {
@@ -106,7 +106,7 @@ internal class DeskModeController(
                 addAction(Intent.ACTION_POWER_CONNECTED)
             }
             if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(metadataAndBatteryReceiver, filter, Context.RECEIVER_EXPORTED)
+                context.registerReceiver(metadataAndBatteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 @Suppress("DEPRECATION")
                 context.registerReceiver(metadataAndBatteryReceiver, filter)
@@ -114,7 +114,7 @@ internal class DeskModeController(
             receiverRegistered = true
         }
         refreshState()
-        refreshBatteryNow()
+        // ACTION_BATTERY_CHANGED supplies the initial sticky value after registration.
         handler.removeCallbacks(periodicRefresh)
         handler.postDelayed(periodicRefresh, 15_000L)
     }
@@ -244,7 +244,7 @@ internal class DeskModeController(
         styleBadge.animate().cancel()
         styleBadge.alpha = 0.50f
         styleBadge.animate().alpha(1f).setDuration(190L).start()
-        refreshState()
+        refreshStyleBadge()
     }
 
     private fun applyBurnInShift() {
@@ -276,50 +276,59 @@ internal class DeskModeController(
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         if (level >= 0) {
             val pct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
-            batteryPill.text = when {
+            val label = when {
                 status == BatteryManager.BATTERY_STATUS_FULL -> "✦ CHARGED · $pct%"
                 charging -> "⚡ CHARGING · $pct%"
                 else -> "DESK STAND · $pct%"
             }
+            if (batteryPill.text != label) batteryPill.text = label
         }
     }
 
-    private fun refreshState() {
+    private fun refreshStyleBadge() {
         val activeStyle = RenderStyle.fromPreference(
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
         )
+        val bpm = AdaptiveTempoTracker.liveBpm
+        val label = when {
+            PaletteHistoryStore.pinnedSnapshot != null -> "PINNED  ·  ${activeStyle.pillLabel}"
+            lastIsPlaying == true && bpm > 0 -> "$bpm BPM  ·  ${activeStyle.pillLabel}"
+            else -> activeStyle.pillLabel
+        }
+        if (styleBadge.text != label) styleBadge.text = label
+    }
+
+    private fun refreshState() {
         val pinned = PaletteHistoryStore.getPinned(context)
         val rawTitle = MusicListenerService.currentTitle.trim()
         val waiting = rawTitle.isBlank() || rawTitle == "Diffuse Reborn" || rawTitle == "Waiting for music..."
         val isPlaying = !waiting && MusicListenerService.currentIsPlaying
 
-        titleView.text = when {
+        val title = when {
             !waiting -> rawTitle
             pinned != null -> pinned.title
             else -> "Nothing playing"
         }
+        if (titleView.text != title) titleView.text = title
         val rawArtist = MusicListenerService.currentArtist.trim()
-        artistView.text = when {
+        val artist = when {
             !waiting && rawArtist.isNotBlank() && rawArtist != "Waiting for music..." ->
                 if (isPlaying) rawArtist else "$rawArtist  ·  Paused"
             !waiting -> "Now playing"
             pinned != null -> if (pinned.artist.isNotBlank()) "Pinned  ·  ${pinned.artist}" else "Pinned vibe"
             else -> "Play music to mirror its palette"
         }
+        if (artistView.text != artist) artistView.text = artist
         if (isPlaying != lastIsPlaying) {
             lastIsPlaying = isPlaying
             playPauseBtn.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            playPauseBtn.contentDescription = if (isPlaying) "Pause" else "Play"
             // Pace Desk Stand at 20 fps (120Hz/6) when paused overnight (-33% GPU power/heat)
             // and 30 fps (120Hz/4) while music is actively playing.
             previewView.maxFps = if (isPlaying) 30f else 20f
         }
 
-        val bpm = AdaptiveTempoTracker.liveBpm
-        styleBadge.text = when {
-            pinned != null -> "PINNED  ·  ${activeStyle.pillLabel}"
-            isPlaying && bpm > 0 -> "$bpm BPM  ·  ${activeStyle.pillLabel}"
-            else -> activeStyle.pillLabel
-        }
+        refreshStyleBadge()
 
         val art = if (pinned != null) {
             PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
@@ -336,10 +345,9 @@ internal class DeskModeController(
         albumArtView.alpha = if (art == null) 0.65f else 1f
 
         val colors = pinned?.colors ?: MusicListenerService.currentColors
-        if (colors != lastPalette) {
-            renderSwatches(colors)
-            lastPalette = colors.toList()
-        }
+        if (colors == lastPalette) return
+        renderSwatches(colors)
+        lastPalette = colors
         val accent = DiffuseFieldBuilder.accentHighlightColor(colors)
         if (accent != lastAccent) {
             lastAccent = accent
@@ -367,20 +375,24 @@ internal class DeskModeController(
     }
 
     private fun renderSwatches(colors: List<Int>) {
-        swatchesRow.removeAllViews()
         val resolved = DiffuseFieldBuilder.resolveDisplayColors(colors)
-        for ((index, color) in resolved.take(5).withIndex()) {
+        val count = minOf(5, resolved.size)
+        while (swatchesRow.childCount < count) {
             val dot = View(context).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(color)
                     setStroke(dp(1), 0x80FFFFFF.toInt())
                 }
             }
             val lp = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
-                if (index > 0) marginStart = dp(5)
+                if (swatchesRow.childCount > 0) marginStart = dp(5)
             }
             swatchesRow.addView(dot, lp)
+        }
+        for (index in 0 until swatchesRow.childCount) {
+            val dot = swatchesRow.getChildAt(index)
+            dot.visibility = if (index < count) View.VISIBLE else View.GONE
+            if (index < count) (dot.background as GradientDrawable).setColor(resolved[index])
         }
     }
 

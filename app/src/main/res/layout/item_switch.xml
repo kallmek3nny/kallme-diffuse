@@ -35,8 +35,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:lineSpacingExtra="2dp"
-            android:textColor="#78FFFFFF"
-            android:textSize="11.5sp"
+            android:textColor="#B8FFFFFF"
+            android:textSize="12sp"
             android:visibility="gone" />
     </LinearLayout>
 

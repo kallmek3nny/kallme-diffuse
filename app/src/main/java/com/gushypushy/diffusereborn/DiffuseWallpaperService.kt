@@ -79,8 +79,6 @@ class DiffuseWallpaperService : WallpaperService() {
         @Volatile var liveOledShieldActive: Boolean = false
             private set
 
-        @Volatile var liveRenderScalePercent: Int = 100
-            private set
     }
 
     inner class DiffuseEngine : Engine(),
@@ -544,7 +542,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogFieldNew = null
                 ogFieldOld = null
                 ogFieldBlend?.recycle()
-                idleFieldBitmap?.recycle()
+                idleFieldBitmap = null
                 ogFieldShaderBitmap = null
                 ogOldFieldShaderBitmap = null
                 ogFieldShader = null
@@ -654,7 +652,6 @@ class DiffuseWallpaperService : WallpaperService() {
                 wakeRenderer()
                 clearInkTrails()
             }
-            liveRenderScalePercent = (currentStyle.renderScale * 100f).toInt()
             applySurfaceFrameRate()
         }
 
@@ -809,7 +806,6 @@ class DiffuseWallpaperService : WallpaperService() {
             fluidResponse = 0.2f + prefs.getIntCompat("fluid_response", 20) / 100f * 4f
             fluidTreble = prefs.getIntCompat("fluid_treble", 0) / 100f
             TARGET_FPS = prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60).toFloat()
-            liveRenderScalePercent = (currentStyle.renderScale * 100f).toInt()
             ogUniformsDirty = true
             wakeRenderer()
             syncBatteryShieldState()
@@ -871,20 +867,23 @@ class DiffuseWallpaperService : WallpaperService() {
         }
 
         private fun applySurfaceFrameRate() {
-            if (!surfaceReady || appliedFrameRate == effectiveFps) return
+            if (!surfaceReady) return
+            // Release the surface's refresh-rate request while the engine posts no frames.
+            val rate = PlaybackPolicy.surfaceRate(drawing, parked, effectiveFps)
+            if (appliedFrameRate == rate) return
             val surface = surfaceHolder.surface
             if (!surface.isValid) return
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     surface.setFrameRate(
-                        effectiveFps,
+                        rate,
                         Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
                         Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
                     )
                 } else {
-                    surface.setFrameRate(effectiveFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                    surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
                 }
-                appliedFrameRate = effectiveFps
+                appliedFrameRate = rate
             }
         }
 
@@ -929,6 +928,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 choreographer.postFrameCallback(this)
             } else {
                 choreographer.removeFrameCallback(this)
+                applySurfaceFrameRate()
                 stopVisualizer()
                 clearInkTrails()
                 if (centerArtPending) cancelCenterArtRequest()
@@ -958,7 +958,7 @@ class DiffuseWallpaperService : WallpaperService() {
             val dtNs = frameTimeNanos - lastFrameTimeNs
             lastFrameTimeNs = frameTimeNanos
 
-            val dtMs = (dtNs.toFloat() / 1_000_000f).coerceIn(0f, 100f)
+            val dtMs = (dtNs.toFloat() / 1_000_000f).coerceIn(0f, PlaybackPolicy.MAX_FRAME_SECONDS * 1000f)
             val dtSec = dtMs / 1000f
             time += userSpeed * (dtMs / 16.6667f) * slowMotionFactor
 
@@ -1019,8 +1019,12 @@ class DiffuseWallpaperService : WallpaperService() {
                 val posted = draw()
                 lastDrawTimeNs = frameTimeNanos
                 // Evaluate after posting: draw() may have started a new field or artwork fade.
-                if (posted && PlaybackPolicy.canPark(
-                        playing = isPlayingNow,
+                if (posted && playSpeed == 0f && PlaybackPolicy.canPark(
+                        playbackNeedsFrames = isPlayingNow && PlaybackPolicy.playbackNeedsFrames(
+                            clock = ogNoiseClock, easedSpeed = ogSpeedEased, pulse = ogBorderEased,
+                            shaderActive = lastFrameUsedAgsl, marquee = marqueeActive,
+                            audioExpected = hasAudioPermission && !visualizerSilentSleep && usesAudioResponse()
+                        ),
                         targetSpeed = playSpeed,
                         easedSpeed = ogSpeedEased,
                         pulse = ogBorderEased,
@@ -1031,6 +1035,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     )
                 ) {
                     parked = true
+                    applySurfaceFrameRate()
                     return
                 }
             }
@@ -1147,6 +1152,7 @@ class DiffuseWallpaperService : WallpaperService() {
             tempoTracker.reset()
         }
 
+        private var marqueeActive = false
         private var cachedMarqueeTitle = ""
         private var cachedMarqueeTitleSize = 0f
         private var cachedMarqueeTitleWidth = 0f
@@ -1183,6 +1189,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 paint.textAlign = Paint.Align.CENTER
                 canvas.drawText(text, cx, cy, paint)
             } else {
+                marqueeActive = true
                 paint.textAlign = Paint.Align.LEFT
                 val speed = 100f
                 val gap = 150f
@@ -1259,7 +1266,7 @@ class DiffuseWallpaperService : WallpaperService() {
                         ogBlendPaint.alpha = (easedFieldMix() * 255f).toInt().coerceIn(0, 255)
                         c.drawBitmap(previous, 0f, 0f, ogBlendPaint)
                         snapshot
-                    } else previous ?: ensureIdleField()?.copy(Bitmap.Config.RGBA_F16, false)
+                    } else previous ?: ensureIdleField()
                     ogFieldOld = start
                     ogFieldNew = next
                     ogFieldSource = targetKey
@@ -1268,7 +1275,6 @@ class DiffuseWallpaperService : WallpaperService() {
                     visualizerSilentSleep = false
                     silentFftTicks = 0
                     tempoTracker.onTrackChanged()
-                    android.util.Log.d("DiffuseTransition", "field ready generation=$generation interrupted=${previous != null && start !== previous}")
                 }
             }
         }
@@ -1353,8 +1359,7 @@ class DiffuseWallpaperService : WallpaperService() {
             val current = idleFieldBitmap
             if (current != null && !current.isRecycled && idleFieldColors === targetColors) return current
 
-            current?.recycle()
-            val bitmap = DiffuseFieldBuilder.buildIdleField(targetColors, ogFieldPx)
+            val bitmap = DiffuseFieldBuilder.getOrBuildSharedField(targetColors, null, targetColors, ogFieldPx)
             idleFieldBitmap = bitmap
             idleFieldColors = targetColors
             return bitmap
@@ -1415,7 +1420,6 @@ class DiffuseWallpaperService : WallpaperService() {
                 ogBoundMix = mix
             }
             val renderScale = computeEffectiveRenderScale()
-            liveRenderScalePercent = (renderScale * 100f).toInt()
             val useScaledLayer = renderScale < 0.99f && w >= 480f && h >= 480f
             val targetW = if (useScaledLayer) ((w * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else w.toInt()
             val targetH = if (useScaledLayer) ((h * renderScale).toInt() and 1.inv()).coerceAtLeast(320) else h.toInt()
@@ -1796,6 +1800,7 @@ class DiffuseWallpaperService : WallpaperService() {
                         drawVignetteLayer(canvas)
                     }
 
+                    marqueeActive = false
                     if (isWidgetEnabled) {
                         val widgetX = (w * userPosX); val widgetY = (h * userPosY)
                         val targetArt = MusicListenerService.currentAlbumArt

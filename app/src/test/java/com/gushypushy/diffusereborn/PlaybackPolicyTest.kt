@@ -7,6 +7,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackPolicyTest {
+    @Test fun zeroDriftPlaybackWaitsForTheFinalShaderChange() {
+        fun needs(speed: Float = 0f, pulse: Float = 0f, shader: Boolean = true,
+                  marquee: Boolean = false, audio: Boolean = false) =
+            PlaybackPolicy.playbackNeedsFrames(1f, speed, pulse, shader, marquee, audio)
+
+        assertFalse(needs())
+        assertTrue(needs(speed = 0.0001f))
+        assertTrue(needs(pulse = 0.0001f))
+        assertTrue(needs(shader = false)) // Canvas fallback has its own drift clock
+        assertTrue(needs(marquee = true))
+        assertTrue(needs(audio = true)) // includes a pending visualizer retry
+    }
+
+    @Test fun dormantSurfacesReleaseTheirRateAndResumeAtTheOriginalCap() {
+        for (fps in listOf(15f, 20f, 24f, 30f, 60f)) {
+            assertEquals(0f, PlaybackPolicy.surfaceRate(false, false, fps), 0f)
+            assertEquals(0f, PlaybackPolicy.surfaceRate(true, true, fps), 0f)
+            assertEquals(fps, PlaybackPolicy.surfaceRate(true, false, fps), 0f)
+        }
+    }
+
     @Test fun progressBurstsDoNotKeepReschedulingTheSafetyCheck() {
         val events = PlaybackPolicy.ProgressFilter()
         assertFalse(events.isPositionOnly(3, 20L))

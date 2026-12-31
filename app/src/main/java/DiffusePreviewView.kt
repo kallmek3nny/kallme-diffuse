@@ -41,9 +41,14 @@ class DiffusePreviewView @JvmOverloads constructor(
         private const val PREVIEW_FIELD_PX = 256
         private const val OG_SPEED_PLAYING = 0.22f
         private const val OG_TIME_WRAP = 10000f
-        private val SOFT_BACKDROP_KEYS = setOf(
-            RenderStyle.PREF_KEY, "og_speed", "og_strength", "og_transition",
-            "beat", "sat", "bright", "hue_shift"
+        private val SHARED_KEYS = setOf(
+            "og_speed", "og_strength", "og_transition", "beat", "sat", "bright", "hue_shift"
+        )
+        private val SHADER_KEYS = setOf(
+            RenderStyle.PREF_KEY, TransitionStyle.PREF_KEY, "og_scale", "fluid_turbulence",
+            "fluid_detail", "fluid_persistence", "fluid_frequency", "fluid_swirl", "fluid_stretch",
+            "fluid_direction", "fluid_flow", "fluid_morph", "fluid_offset_x", "fluid_offset_y",
+            "fluid_contrast", "grain", "vignette"
         )
 
         // Reuse the process-wide LITTLE-core worker & shared RGBA_F16 Kawase field cache in
@@ -89,7 +94,7 @@ class DiffusePreviewView @JvmOverloads constructor(
         fun getIdleField(colors: List<Int>): Bitmap? {
             val current = cachedIdleField
             if (current != null && !current.isRecycled && cachedIdleColors === colors) return current
-            val built = DiffuseFieldBuilder.buildIdleField(colors, PREVIEW_FIELD_PX)
+            val built = DiffuseFieldBuilder.getOrBuildSharedField(colors, null, colors, PREVIEW_FIELD_PX)
             cachedIdleField = built
             cachedIdleColors = colors
             return built
@@ -106,6 +111,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     private val prefs: SharedPreferences = context.getSharedPreferences("diffuse_prefs", Context.MODE_PRIVATE)
 
     private var isVisible = false
+    private var coveredByDialog = false
+    private var animating = false
     private var listenerRegistered = false
     private var screenW = 0f
     private var screenH = 0f
@@ -157,7 +164,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var userSat = 1.25f
     private var userBright = 1.0f
     private var userHue = 0f
-    private var lastTune = Triple(Float.NaN, Float.NaN, Float.NaN)
+    private var tuneInitialized = false
     private var tuneFilter: ColorMatrixColorFilter? = null
     private var colorMatrix3x3: FloatArray? = null
 
@@ -182,8 +189,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var runtimeShader: android.graphics.RuntimeShader? = null
     private val shaderCache = java.util.EnumMap<RenderStyle, Any>(RenderStyle::class.java)
     private var uniformsDirty = true
-    private var settingsDirty = true
-    private var backdropDirty = true
+    private var shaderSettingsDirty = true
+    private var sharedSettingsDirty = true
     private var shaderFailed = false
     private var shaderWidth = 0f
     private var shaderHeight = 0f
@@ -235,16 +242,13 @@ class DiffusePreviewView @JvmOverloads constructor(
             prefs.registerOnSharedPreferenceChangeListener(this)
             listenerRegistered = true
         }
-        settingsDirty = true
-        backdropDirty = true
-        if (isVisible) {
-            lastFrameTimeNs = 0L
-            choreographer.removeFrameCallback(this)
-            choreographer.postFrameCallback(this)
-        }
+        shaderSettingsDirty = true
+        sharedSettingsDirty = true
+        syncAnimation()
     }
 
     override fun onDetachedFromWindow() {
+        animating = false
         choreographer.removeFrameCallback(this)
         if (listenerRegistered) {
             prefs.unregisterOnSharedPreferenceChangeListener(this)
@@ -271,9 +275,17 @@ class DiffusePreviewView @JvmOverloads constructor(
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        settingsDirty = true
-        if (key == null || key in SOFT_BACKDROP_KEYS) backdropDirty = true
-        if (isVisible && (!backdropSoftMode || backdropDirty)) invalidate()
+        // Audio capture, widget placement, battery and app filters don't affect a preview.
+        when (key) {
+            null -> {
+                shaderSettingsDirty = true
+                sharedSettingsDirty = true
+            }
+            in SHARED_KEYS -> sharedSettingsDirty = true
+            in SHADER_KEYS -> shaderSettingsDirty = true
+            else -> return
+        }
+        if (animating && (!backdropSoftMode || sharedSettingsDirty)) invalidate()
     }
 
     /** Fires a smooth decaying beat pulse so users can preview audio reactivity with a tap. */
@@ -299,9 +311,28 @@ class DiffusePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun updateSettings() {
-        settingsDirty = false
-        backdropDirty = false
+    private fun updateSharedSettings() {
+        sharedSettingsDirty = false
+        ogUserSpeed = (prefs.getIntCompat("og_speed", 50).toFloat() / 50f)
+        ogUserStrength = (prefs.getIntCompat("og_strength", 50).toFloat() / 50f)
+        ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
+        userBeatPulse = (prefs.getIntCompat("beat", 50).toFloat() / 50f) * 2.0f
+        val sat = prefs.getIntCompat("sat", 50) / 50f * 1.25f
+        val bright = prefs.getIntCompat("bright", 50) / 50f
+        val hue = prefs.getIntCompat("hue_shift", 0).toFloat()
+        if (!tuneInitialized || sat != userSat || bright != userBright || hue != userHue) {
+            userSat = sat
+            userBright = bright
+            userHue = hue
+            colorMatrix3x3 = DiffuseFieldBuilder.buildColorMatrix3x3(userSat, userBright, userHue)
+            tuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, userBright, userHue)
+            tuneInitialized = true
+            uniformsDirty = true
+        }
+    }
+
+    private fun updateShaderSettings() {
+        shaderSettingsDirty = false
         val nextStyle = RenderStyle.fromPreference(
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
         )
@@ -311,26 +342,10 @@ class DiffusePreviewView @JvmOverloads constructor(
             compiledStyle = null
             shaderFailed = false
         }
-
-        ogUserScale = (prefs.getIntCompat("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
-        ogUserSpeed = (prefs.getIntCompat("og_speed", 50).toFloat() / 50f)
-        ogUserStrength = (prefs.getIntCompat("og_strength", 50).toFloat() / 50f)
-        ogFadeSeconds = (prefs.getIntCompat("og_transition", 16).toFloat() / 10f).coerceIn(0.1f, 6.0f)
         currentTransitionStyle = TransitionStyle.fromPreference(
             prefs.getString(TransitionStyle.PREF_KEY, TransitionStyle.CROSSFADE.prefValue)
         )
-        userBeatPulse = (prefs.getIntCompat("beat", 50).toFloat() / 50f) * 2.0f
-
-        userSat = (prefs.getIntCompat("sat", 50).toFloat() / 50f) * 1.25f
-        userBright = (prefs.getIntCompat("bright", 50).toFloat() / 50f) * 1.0f
-        userHue = prefs.getIntCompat("hue_shift", 0).toFloat()
-        val tune = Triple(userSat, userBright, userHue)
-        if (tune != lastTune) {
-            colorMatrix3x3 = DiffuseFieldBuilder.buildColorMatrix3x3(userSat, userBright, userHue)
-            tuneFilter = DiffuseFieldBuilder.buildColorTuneFilter(userSat, userBright, userHue)
-            lastTune = tune
-        }
-
+        ogUserScale = (prefs.getIntCompat("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
         fluidTurbulence = prefs.getIntCompat("fluid_turbulence", 50) / 50f
         val detail = prefs.getIntCompat("fluid_detail", 3).coerceIn(1, 5).toFloat()
         val persistence = 0.2f + prefs.getIntCompat("fluid_persistence", 50) / 100f * 0.6f
@@ -363,29 +378,36 @@ class DiffusePreviewView @JvmOverloads constructor(
     fun onResume() {
         if (isVisible) return
         isVisible = true
-        lastFrameTimeNs = 0L
-        lastDrawTimeNs = 0L
-        choreographer.removeFrameCallback(this)
-        choreographer.postFrameCallback(this)
+        syncAnimation()
     }
 
     fun onPause() {
         isVisible = false
-        choreographer.removeFrameCallback(this)
+        syncAnimation()
         releaseShaderLayer()
+    }
+
+    /** Preserve the last composited preview while the user works in a modal dialog. */
+    internal fun setCoveredByDialog(covered: Boolean) {
+        coveredByDialog = covered
+        syncAnimation()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility != VISIBLE) {
-            choreographer.removeFrameCallback(this)
-            releaseShaderLayer()
-        } else if (isVisible) {
+        syncAnimation()
+        if (visibility != VISIBLE) releaseShaderLayer()
+    }
+
+    private fun syncAnimation() {
+        val run = isVisible && !coveredByDialog && isAttachedToWindow && windowVisibility == VISIBLE
+        if (animating == run) return
+        animating = run
+        if (run) {
             lastFrameTimeNs = 0L
             lastDrawTimeNs = 0L
-            choreographer.removeFrameCallback(this)
             choreographer.postFrameCallback(this)
-        }
+        } else choreographer.removeFrameCallback(this)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -396,7 +418,7 @@ class DiffusePreviewView @JvmOverloads constructor(
     }
 
     override fun doFrame(frameTimeNanos: Long) {
-        if (!isVisible) return
+        if (!animating) return
 
         if (lastFrameTimeNs == 0L) lastFrameTimeNs = frameTimeNanos
         val dtNs = frameTimeNanos - lastFrameTimeNs
@@ -434,7 +456,8 @@ class DiffusePreviewView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f) return
         // Read once per drawn frame, even if an entire preset just changed. Defer shader-only
         // keys on the soft backdrop until the user actually opens the full-screen preview.
-        if (settingsDirty && (!backdropSoftMode || backdropDirty)) updateSettings()
+        if (sharedSettingsDirty) updateSharedSettings()
+        if (!backdropSoftMode && shaderSettingsDirty) updateShaderSettings()
 
         val pinned = PaletteHistoryStore.pinnedSnapshot
         val effectiveColors = pinned?.colors ?: MusicListenerService.currentColors

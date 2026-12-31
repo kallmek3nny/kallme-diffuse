@@ -28,6 +28,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
@@ -35,11 +37,15 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import kotlin.math.abs
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
+import androidx.core.animation.doOnEnd
+import androidx.core.view.doOnPreDraw
+import androidx.core.widget.doOnTextChanged
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -163,6 +169,7 @@ class MainActivity : Activity() {
     )
 
     private data class LaunchableApp(val packageName: String, val label: String)
+    private var visibleDialog: AlertDialog? = null
 
     private val sliderSettings = listOf(
         SliderSetting(R.id.rowFluidTurbulence, "fluid_turbulence", "Turbulence", "Amount of folding and mixing in the field.", defaultValue = 50, max = 100),
@@ -506,30 +513,25 @@ class MainActivity : Activity() {
         bindQuickMoods(root)
         val toggleAdvancedBtn = root.requireViewById<Button>(R.id.btnToggleAdvancedFluid)
         attachGlassPressSpring(toggleAdvancedBtn)
-        fun setAdvanced(expanded: Boolean, animate: Boolean) {
-            advancedFluidExpanded = expanded
-            if (advancedFluidExpanded && advancedFluidGroup == null) {
-                val advStub = root.findViewById<android.view.ViewStub>(R.id.stubAdvancedFluid)
-                val advView = advStub?.inflate()
-                if (advView != null) {
-                    advancedFluidGroup = advView
-                    bindSliders(advView)
-                }
-            }
-            toggleAdvancedBtn.isSelected = advancedFluidExpanded
-            toggleAdvancedBtn.text = if (advancedFluidExpanded) {
-                "Advanced noise & vectors  −"
-            } else {
-                "Advanced noise & vectors  +"
-            }
-            updateExpandableGroup(R.id.groupAdvancedFluid, advancedFluidExpanded, animate)
-        }
-        if (advancedFluidExpanded) setAdvanced(true, animate = false)
+        if (advancedFluidExpanded) setAdvanced(root, true, animate = false)
         toggleAdvancedBtn.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            setAdvanced(!advancedFluidExpanded, animate = true)
+            setAdvanced(root, !advancedFluidExpanded, animate = true)
         }
         refreshPermissionState()
+    }
+
+    private fun setAdvanced(root: View, expanded: Boolean, animate: Boolean) {
+        advancedFluidExpanded = expanded
+        if (expanded && advancedFluidGroup == null) {
+            val group = root.requireViewById<android.view.ViewStub>(R.id.stubAdvancedFluid).inflate()
+            advancedFluidGroup = group
+            bindSliders(group)
+        }
+        val toggle = root.requireViewById<Button>(R.id.btnToggleAdvancedFluid)
+        toggle.isSelected = expanded
+        toggle.text = if (expanded) "Advanced noise & vectors  −" else "Advanced noise & vectors  +"
+        updateExpandableGroup(R.id.groupAdvancedFluid, expanded, animate)
     }
 
     private fun bindOverlaysPage(root: View) {
@@ -1472,7 +1474,12 @@ class MainActivity : Activity() {
         val isActive = runCatching {
             WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName
         }.getOrDefault(false)
-        setWallpaperButton.text = if (isActive) "Wallpaper active  ✓" else "Set as live wallpaper"
+        setWallpaperButton.text = when {
+            useCompactLayout() -> if (isActive) "Active  ✓" else "Set wallpaper"
+            isActive -> "Wallpaper active  ✓"
+            else -> "Set as live wallpaper"
+        }
+        setWallpaperButton.contentDescription = if (isActive) "Wallpaper active. Open wallpaper settings" else "Set as live wallpaper"
     }
 
     private fun refreshBatteryStatus() {
@@ -1506,6 +1513,14 @@ class MainActivity : Activity() {
 
     private fun bindActions() {
         permissionBanner.setOnClickListener { openNotificationAccessSettings() }
+
+        findViewById<View>(R.id.btnSearchSettings)?.let { button ->
+            attachGlassPressSpring(button)
+            button.setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                showSettingSearch()
+            }
+        }
 
         findViewById<View>(R.id.textAppWordmark)?.setOnClickListener { view ->
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1920,6 +1935,124 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun buildSettingSearch(): SettingSearch {
+        val entries = ArrayList<SettingSearch.Entry>(sliderSettings.size + switchSettings.size)
+        val tabs = listOf("Styles", "Tune", "Overlays", "System")
+        val disabled = mutableMapOf<Int, SwitchSetting>()
+        for (setting in switchSettings) {
+            val page = settingPage(setting.rowId)
+            val enabled = prefs.getBooleanCompat(setting.key, setting.defaultValue)
+            if (!enabled && setting.groupId != null) disabled[setting.groupId] = setting
+            val extra = if (setting.rowId == R.id.rowPowerSaver) "battery" else ""
+            entries.add(SettingSearch.Entry(setting.rowId, page, setting.label, if (enabled) "On" else "Off",
+                tabs[page], "${setting.key} ${setting.caption} $extra"))
+        }
+        for (setting in sliderSettings) {
+            val page = settingPage(setting.rowId)
+            val parent = when (setting.rowId) {
+                R.id.rowCenterSize, R.id.rowCenterBlur, R.id.rowCenterOpacity -> disabled[R.id.groupCenterArt]
+                R.id.rowWidgetScale, R.id.rowPosX, R.id.rowPosY -> disabled[R.id.groupWidget]
+                R.id.rowAdaptiveTempoStrength -> disabled[R.id.groupAdaptiveTempo]
+                else -> null
+            }
+            val section = when {
+                parent != null -> " · ${parent.label} off"
+                isAdvancedSetting(setting.rowId) -> " · Advanced"
+                setting.rowId == R.id.rowFluidFps || setting.rowId == R.id.rowFluidIdleSpeed -> " · Motion & battery"
+                else -> ""
+            }
+            // A disabled feature opens at its switch. Searching must never change a preference.
+            entries.add(SettingSearch.Entry(parent?.rowId ?: setting.rowId, page, setting.label,
+                setting.format(setting.readValue()), tabs[page] + section, "${setting.key} ${setting.caption}"))
+        }
+        return SettingSearch(entries)
+    }
+
+    private fun showSettingSearch() {
+        flushSliderEdits()
+        val search = buildSettingSearch()
+        val content = layoutInflater.inflate(R.layout.search_settings, null)
+        val input = content.requireViewById<EditText>(R.id.searchQuery)
+        val list = content.requireViewById<ListView>(R.id.searchResults)
+        list.emptyView = content.requireViewById(R.id.searchEmpty)
+        var results = search.find("")
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = results.size
+            override fun getItem(position: Int) = results[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val row = convertView ?: layoutInflater.inflate(R.layout.item_search_result, parent, false)
+                val entry = getItem(position)
+                row.requireViewById<TextView>(R.id.resultLabel).text = entry.label
+                row.requireViewById<TextView>(R.id.resultLocation).text = entry.location
+                row.requireViewById<TextView>(R.id.resultValue).text = entry.value
+                return row
+            }
+        }
+        list.adapter = adapter
+        input.doOnTextChanged { text, _, _, _ ->
+            results = search.find(text.toString())
+            adapter.notifyDataSetChanged()
+            list.setSelection(0)
+        }
+        input.requestFocus()
+        val dialog = showGlassDialog(AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setView(content))
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        content.requireViewById<View>(R.id.closeSearch).setOnClickListener { dialog.dismiss() }
+        fun choose(index: Int) {
+            val entry = results.getOrNull(index) ?: return
+            dialog.dismiss()
+            openSettingSearchResult(entry)
+        }
+        list.setOnItemClickListener { _, _, position, _ -> choose(position) }
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            choose(0)
+            true
+        }
+    }
+
+    private fun settingPage(rowId: Int): Int = when (rowId) {
+        R.id.rowOgScale, R.id.rowOgSpeed, R.id.rowOgTransition, R.id.rowInkTrails -> 0
+        R.id.rowCenterArt, R.id.rowCenterSize, R.id.rowCenterBlur, R.id.rowCenterOpacity,
+        R.id.rowWidget, R.id.rowWidgetScale, R.id.rowPosX, R.id.rowPosY -> 2
+        R.id.rowPowerSaver, R.id.rowChargingPulse, R.id.rowOledShield,
+        R.id.rowForceDark, R.id.rowDebug -> 3
+        else -> 1
+    }
+
+    private fun isAdvancedSetting(rowId: Int) = when (rowId) {
+        R.id.rowFluidDetail, R.id.rowFluidPersistence, R.id.rowFluidFrequency, R.id.rowFluidDirection,
+        R.id.rowFluidFlow, R.id.rowFluidOffsetX, R.id.rowFluidOffsetY -> true
+        else -> false
+    }
+
+    private fun openSettingSearchResult(entry: SettingSearch.Entry) {
+        selectTab(entry.page, animate = false)
+        val page = pageViews[entry.page] ?: return
+        if (isAdvancedSetting(entry.rowId)) setAdvanced(page, true, animate = false)
+        val row = page.requireViewById<View>(entry.rowId)
+        // Wait for the requested page and any expanded group to have their real positions.
+        mainScroll.doOnPreDraw {
+            if (activeTabIndex != entry.page) return@doOnPreDraw
+            val bounds = android.graphics.Rect(0, 0, row.width, row.height)
+            mainContainer.offsetDescendantRectToMyCoords(row, bounds)
+            mainScroll.scrollTo(0, (bounds.top - tabBar.height - dp(20)).coerceAtLeast(0))
+            val highlight = GradientDrawable().apply {
+                cornerRadius = dp(15).toFloat()
+                setColor(0x35FFFFFF)
+                setBounds(0, 0, row.width, row.height)
+            }
+            row.overlay.add(highlight)
+            android.animation.ObjectAnimator.ofInt(highlight, "alpha", 255, 0).apply {
+                duration = 1100L
+                doOnEnd { row.overlay.remove(highlight) }
+                start()
+            }
+        }
+    }
+
     private fun loadLaunchableApps(): List<LaunchableApp> {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(launcherIntent, 0)
@@ -2042,10 +2175,28 @@ class MainActivity : Activity() {
     }
 
     private fun showGlassDialog(builder: AlertDialog.Builder): AlertDialog {
+        flushSliderEdits()
+        visibleDialog?.dismiss()
         val dialog = builder.create()
+        visibleDialog = dialog
+        dialog.setOnDismissListener {
+            if (visibleDialog === dialog) {
+                visibleDialog = null
+                previewShowcase.setCoveredByDialog(false)
+                previewView.setCoveredByDialog(false)
+            }
+        }
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(R.drawable.liquid_glass_dialog_bg)
+        previewShowcase.setCoveredByDialog(true)
+        previewView.setCoveredByDialog(true)
         return dialog
+    }
+
+    override fun onDestroy() {
+        visibleDialog?.dismiss()
+        visibleDialog = null
+        super.onDestroy()
     }
 
     override fun onStart() {

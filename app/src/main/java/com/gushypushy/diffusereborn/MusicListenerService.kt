@@ -86,7 +86,7 @@ class MusicListenerService : NotificationListenerService() {
             instance?.triggerPrevious()
         }
 
-        fun currentPaletteReady(): Boolean = instance?.let { it.lastProcessedTrack == it.trackKey() } == true
+        fun currentPaletteReady(): Boolean = instance?.let { it.lastProcessedTrack == it.activeTrack } == true
     }
 
     private val bitmapExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -99,11 +99,15 @@ class MusicListenerService : NotificationListenerService() {
     private lateinit var prefs: SharedPreferences
 
     private val progressFilter = PlaybackPolicy.ProgressFilter()
+    // One immutable identity per track. Progress notifications and artwork workers read the
+    // same snapshot without joining four strings or observing a partially updated track.
+    private data class Track(val pkg: String, val title: String, val artist: String, val album: String)
+    @Volatile private var activeTrack = Track(currentPackageName, currentTitle, currentArtist, currentAlbum)
     @Volatile private var artworkGeneration = 0L
-    @Volatile private var lastProcessedTrack = ""
+    @Volatile private var lastProcessedTrack: Track? = null
     @Volatile private var lastArtworkFingerprint = 0L
     private var pendingArtwork: java.lang.ref.WeakReference<Bitmap>? = null
-    private var pendingTrack = ""
+    private var pendingTrack: Track? = null
     private var trackedController: MediaController? = null
     private var observing = false
     private var sessionsListenerRegistered = false
@@ -112,7 +116,6 @@ class MusicListenerService : NotificationListenerService() {
     private var notificationKey: String? = null
     private val sessionManager by lazy { getSystemService(MediaSessionManager::class.java) }
     private val listenerName by lazy { ComponentName(this, MusicListenerService::class.java) }
-    private fun trackKey() = "$currentPackageName|$currentTitle|$currentArtist|$currentAlbum"
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "blocked_apps" || key == "allowed_apps" || key == null) {
@@ -264,12 +267,14 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     private fun publishTrack(pkg: String, title: String, artist: String, album: String, playing: Boolean) {
-        if (currentPackageName == pkg && currentTitle == title && currentArtist == artist &&
-            currentAlbum == album && currentIsPlaying == playing) return
-        currentPackageName = pkg
-        currentTitle = title
-        currentArtist = artist
-        currentAlbum = album
+        val track = activeTrack
+        if (track.pkg != pkg || track.title != title || track.artist != artist || track.album != album) {
+            activeTrack = Track(pkg, title, artist, album)
+            currentPackageName = pkg
+            currentTitle = title
+            currentArtist = artist
+            currentAlbum = album
+        } else if (currentIsPlaying == playing) return
         currentIsPlaying = playing
         notifyMediaChanged()
     }
@@ -329,7 +334,7 @@ class MusicListenerService : NotificationListenerService() {
         if (!observing || sbn == null || !isPackageAllowed(sbn.packageName) || !sbn.isMedia()) return
         // Progress notifications from a fully subscribed player carry no new session information.
         if (notificationKey == null && trackedController?.packageName == sbn.packageName &&
-            currentPackageName == sbn.packageName && lastProcessedTrack == trackKey() &&
+            currentPackageName == sbn.packageName && lastProcessedTrack == activeTrack &&
             sbn.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == currentTitle
         ) return
         requestCheck()
@@ -380,7 +385,7 @@ class MusicListenerService : NotificationListenerService() {
         }
 
         val cached = sessionHasTitle && !forceArtwork && !changed && notificationKey == null &&
-            currentAlbumArt?.isRecycled == false && trackKey() == lastProcessedTrack
+            currentAlbumArt?.isRecycled == false && activeTrack == lastProcessedTrack
         var art = if (cached) null else runCatching {
             metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
@@ -450,9 +455,7 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     private fun processBitmapFast(original: Bitmap) {
-        val track = trackKey()
-        val title = currentTitle
-        val artist = currentArtist
+        val track = activeTrack
         if (pendingArtwork?.get() === original && pendingTrack == track) return
         // Fast-path check before spawning executor work: Binder unparcels a new Bitmap instance on
         // every session poll, so reference equality misses even when the cover art hasn't changed.
@@ -484,13 +487,13 @@ class MusicListenerService : NotificationListenerService() {
                 if (working !== original && working !== artBitmap) working.recycle()
                 val published = artBitmap
                 if (currentAlbumArt?.sameAs(published) == true) {
-                    if (generation != artworkGeneration || track != trackKey()) return@execute
+                    if (generation != artworkGeneration || track != activeTrack) return@execute
                     // Consecutive tracks can share a cover. Reuse the palette and still make the
                     // new song available for pinning, without starting a redundant field fade.
                     if (track != lastProcessedTrack) {
-                        PaletteHistoryStore.recordTrack(this, title, artist, currentColors, published)
+                        PaletteHistoryStore.recordTrack(this, track.title, track.artist, currentColors, published)
                         handler.post {
-                            if (generation == artworkGeneration && track == trackKey()) {
+                            if (generation == artworkGeneration && track == activeTrack) {
                                 lastArtworkFingerprint = fp
                                 lastProcessedTrack = track
                                 sendBroadcast(Intent(ACTION_METADATA_CHANGED).setPackage(packageName))
@@ -521,17 +524,17 @@ class MusicListenerService : NotificationListenerService() {
                 while (colors.size < 5) colors.add(colors[0])
                 // Record palette history + 128px thumbnail scaling off the main thread so track
                 // switches never stall DiffuseWallpaperService's Choreographer render loop.
-                if (generation == artworkGeneration && track == trackKey()) {
+                if (generation == artworkGeneration && track == activeTrack) {
                     PaletteHistoryStore.recordTrack(
                         context = this@MusicListenerService,
-                        title = title,
-                        artist = artist,
+                        title = track.title,
+                        artist = track.artist,
                         colors = colors,
                         artwork = published
                     )
                 }
                 handler.post {
-                    if (generation != artworkGeneration || track != trackKey()) {
+                    if (generation != artworkGeneration || track != activeTrack) {
                         if (published !== original && published !== currentAlbumArt) published.recycle()
                         return@post
                     }

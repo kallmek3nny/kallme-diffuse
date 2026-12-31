@@ -512,7 +512,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:letterSpacing="0.16"
                         android:text="ESSENTIALS"
-                        android:textColor="#8AFFFFFF"
+                        android:textColor="#BDFFFFFF"
                         android:textSize="11sp" />
 
                     <TextView
@@ -554,8 +554,8 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:text="How one track melts into the next. Tap to preview live."
-                            android:textColor="#6CFFFFFF"
-                            android:textSize="11sp" />
+                            android:textColor="#B8FFFFFF"
+                            android:textSize="12sp" />
 
                         <HorizontalScrollView
                             android:layout_width="match_parent"
@@ -646,7 +646,25 @@
                     android:layout_width="0dp"
                     android:layout_height="48dp"
                     android:layout_weight="1"
+                    android:autoSizeMaxTextSize="15sp"
+                    android:autoSizeMinTextSize="11sp"
+                    android:autoSizeStepGranularity="0.5sp"
+                    android:autoSizeTextType="uniform"
+                    android:maxLines="1"
+                    android:paddingHorizontal="6dp"
                     android:text="Set as live wallpaper" />
+
+                <ImageButton
+                    android:id="@+id/btnSearchSettings"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/liquid_icon_circle"
+                    android:contentDescription="Find a setting"
+                    android:tooltipText="Find a setting"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_search" />
             </LinearLayout>
         </com.gushypushy.diffusereborn.LiquidGlassCapsule>
     </FrameLayout>

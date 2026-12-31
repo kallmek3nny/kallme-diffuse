@@ -42,6 +42,22 @@ internal object DiffuseFieldBuilder {
     private var sharedPxB: Int = 0
     private var sharedBmpB: Bitmap? = null
 
+    // These five bitmaps never leave the software blur pass. Keep at most one set (234 KiB)
+    // between covers; the published field always owns a separate buffer for crossfades.
+    private class BlurScratch {
+        val input = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        val levels = Array(4) { i ->
+            val size = 16 shl i
+            Bitmap.createBitmap(size, size, Bitmap.Config.RGBA_F16)
+        }
+        val matrix = Matrix()
+        val bounds = RectF()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    }
+
+    private var spareScratch: BlurScratch? = null
+    private var trimGeneration = 0
+
     /**
      * Returns an immutable cached RGBA_F16 Kawase field for `(key, fieldPx)` if already built by
      * another consumer (e.g. wallpaper + preview + Desk Stand), otherwise builds and caches it.
@@ -78,9 +94,11 @@ internal object DiffuseFieldBuilder {
         return built
     }
 
-    /** Releases the older cached field slot under memory pressure while keeping the active field. */
+    /** Let Android reclaim scratch storage and the previous field. Other views may still draw it. */
     fun trimCache() {
         synchronized(sharedCacheLock) {
+            trimGeneration++
+            spareScratch = null
             sharedKeyB = null
             sharedPxB = 0
             sharedBmpB = null
@@ -99,22 +117,12 @@ internal object DiffuseFieldBuilder {
 
     fun resolveDisplayColors(colors: List<Int>): List<Int> {
         if (colors.isEmpty()) return DEFAULT_AMBIENT_PALETTE
+        // As soon as two swatches differ this cannot be the initial flat gray placeholder.
+        val first = colors[0]
+        for (i in 1 until colors.size) if (colors[i] != first) return colors
         val hsv = FloatArray(3)
-        var maxSat = 0f
-        var minVal = 1f
-        var maxVal = 0f
-        for (c in colors) {
-            Color.colorToHSV(c, hsv)
-            if (hsv[1] > maxSat) maxSat = hsv[1]
-            if (hsv[2] < minVal) minVal = hsv[2]
-            if (hsv[2] > maxVal) maxVal = hsv[2]
-        }
-        // Only swap in the ambient palette when every swatch is identical flat neutral gray
-        // (matching MusicListenerService's uninitialized 5x Color.LTGRAY default).
-        if (colors.distinct().size <= 1 && maxSat < 0.04f && (maxVal - minVal) < 0.04f) {
-            return DEFAULT_AMBIENT_PALETTE
-        }
-        return colors
+        Color.colorToHSV(first, hsv)
+        return if (hsv[1] < 0.04f) DEFAULT_AMBIENT_PALETTE else colors
     }
 
     /**
@@ -136,39 +144,42 @@ internal object DiffuseFieldBuilder {
      */
     fun buildField(art: Bitmap, fieldPx: Int): Bitmap? {
         if (art.isRecycled || fieldPx <= 0) return null
+        val generation: Int
+        val scratch = synchronized(sharedCacheLock) {
+            generation = trimGeneration
+            spareScratch.also { spareScratch = null }
+        } ?: BlurScratch()
         return try {
-            val downSteps = intArrayOf(128, 64, 32, 16, 8)
-            val paint = Paint().apply {
-                isAntiAlias = true
-                isFilterBitmap = true
-                isDither = true
-            }
-            val matrix = Matrix()
-            val rect = RectF(0f, 0f, downSteps[0].toFloat(), downSteps[0].toFloat())
-            // Run the 5-step downsample in 8-bit ARGB_8888 (hits ARM64 NEON SIMD box filter ~3x faster
-            // & 2x less transient RAM than software RGBA_F16), then promote to RGBA_F16 during the
-            // Kawase upsample passes so the output gradient precision is 100% identical FP16.
-            var cur = Bitmap.createBitmap(downSteps[0], downSteps[0], Bitmap.Config.ARGB_8888)
+            val paint = scratch.paint
+            val matrix = scratch.matrix
+            val rect = scratch.bounds
+            rect.set(0f, 0f, 128f, 128f)
+            var cur = scratch.input
+            // Transparent covers must never inherit pixels from the previous song.
+            cur.eraseColor(Color.TRANSPARENT)
             Canvas(cur).drawBitmap(art, null, rect, paint)
-            for (i in 1 until downSteps.size) {
-                val next = Bitmap.createScaledBitmap(cur, downSteps[i], downSteps[i], true)
-                if (!cur.isRecycled) cur.recycle()
+            while (cur.width > 8) {
+                val size = cur.width / 2
+                val next = Bitmap.createScaledBitmap(cur, size, size, true)
+                if (cur !== scratch.input) cur.recycle()
                 cur = next
             }
 
-            val upSteps = if (fieldPx > 128) {
-                intArrayOf(16, 32, 64, 128, fieldPx)
-            } else {
-                intArrayOf(16, 32, 64, fieldPx)
-            }
-            for (size in upSteps) {
-                val next = kawaseUpPass(cur, size, paint, matrix, rect)
-                if (!cur.isRecycled) cur.recycle()
+            val levels = if (fieldPx > 128) 4 else 3
+            for (i in 0 until levels) {
+                val next = scratch.levels[i]
+                next.eraseColor(Color.TRANSPARENT)
+                kawaseUpPass(cur, next, paint, matrix, rect)
+                if (i == 0) cur.recycle() // final private 8×8 downsample
                 cur = next
             }
-
-            applyFieldLift(cur, rect, paint)
-            cur
+            val result = Bitmap.createBitmap(fieldPx, fieldPx, Bitmap.Config.RGBA_F16)
+            kawaseUpPass(cur, result, paint, matrix, rect)
+            applyFieldLift(result, rect, paint)
+            synchronized(sharedCacheLock) {
+                if (generation == trimGeneration && spareScratch == null) spareScratch = scratch
+            }
+            result
         } catch (_: Exception) {
             null
         }
@@ -303,8 +314,8 @@ internal object DiffuseFieldBuilder {
         return cm
     }
 
-    private fun kawaseUpPass(src: Bitmap, size: Int, p: Paint, tapMatrix: Matrix, dst: RectF): Bitmap {
-        val out = Bitmap.createBitmap(size, size, Bitmap.Config.RGBA_F16)
+    private fun kawaseUpPass(src: Bitmap, out: Bitmap, p: Paint, tapMatrix: Matrix, dst: RectF) {
+        val size = out.width
         val c = Canvas(out)
         dst.set(0f, 0f, size.toFloat(), size.toFloat())
         val tapShader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -323,7 +334,6 @@ internal object DiffuseFieldBuilder {
         }
         p.shader = null
         p.alpha = 255
-        return out
     }
 
     private fun applyFieldLift(field: Bitmap, dst: RectF, p: Paint) {
