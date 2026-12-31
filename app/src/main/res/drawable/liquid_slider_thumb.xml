@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
+<selector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:constantSize="true">
     <!-- Active drag state: translucent elongated Liquid Glass optical lens pill -->
     <item android:state_pressed="true">
         <layer-list>
@@ -31,10 +32,10 @@
             </item>
         </layer-list>
     </item>
-    <!-- Resting state: luminous crystal droplet with specular rim -->
+    <!-- Center the resting circle within the same 36dp thumb bounds as the drag lens. -->
     <item>
         <layer-list>
-            <item>
+            <item android:width="24dp" android:height="24dp" android:gravity="center">
                 <shape android:shape="oval">
                     <size
                         android:width="24dp"
@@ -42,11 +43,7 @@
                     <solid android:color="#28FFFFFF" />
                 </shape>
             </item>
-            <item
-                android:bottom="2.5dp"
-                android:left="2.5dp"
-                android:right="2.5dp"
-                android:top="2.5dp">
+            <item android:width="19dp" android:height="19dp" android:gravity="center">
                 <shape android:shape="oval">
                     <gradient
                         android:angle="135"

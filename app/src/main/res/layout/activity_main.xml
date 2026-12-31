@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!-- Full-screen live GPU shader backdrop (softly frosted via RenderEffect on API 31+, sharp in Peek Mode) -->
+    <!-- Soft album field in settings, full shader in Peek. -->
     <com.gushypushy.diffusereborn.DiffusePreviewView
         android:id="@+id/previewView"
         android:layout_width="match_parent"
@@ -460,13 +460,12 @@
                         android:textColor="#D4FFFFFF"
                         android:textSize="12sp" />
 
-                    <LinearLayout
+                    <com.gushypushy.diffusereborn.StyleIndicatorView
                         android:id="@+id/styleDotsRow"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal" />
+                        android:importantForAccessibility="no" />
                 </LinearLayout>
 
                 <!-- Dynamic optical glass rim overlay catching subtle album refraction -->
@@ -487,7 +486,7 @@
 
                 <TextView
                     style="@style/SectionHeader"
-                    android:text="Renderer" />
+                    android:text="Wallpaper styles" />
 
                 <LinearLayout
                     android:id="@+id/styleGridContainer"
@@ -498,8 +497,8 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="22dp"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="4dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="6dp"
@@ -517,11 +516,7 @@
 
                     <TextView
                         android:id="@+id/textEssentialsHint"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Tap value to reset"
-                        android:textColor="#60FFFFFF"
-                        android:textSize="10.5sp" />
+                        style="@style/TuningReview" />
                 </LinearLayout>
 
                 <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">

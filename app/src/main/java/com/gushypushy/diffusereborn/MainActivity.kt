@@ -17,6 +17,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.transition.AutoTransition
 import android.transition.TransitionManager
 import android.view.GestureDetector
@@ -60,7 +64,7 @@ class MainActivity : Activity() {
     private lateinit var rendererPill: TextView
     private lateinit var styleNameView: TextView
     private lateinit var styleDescriptionView: TextView
-    private lateinit var styleDotsRow: LinearLayout
+    private lateinit var styleDotsRow: StyleIndicatorView
     private lateinit var stylePreviewCard: View
     private lateinit var previewFlashOverlay: View
     private lateinit var previewGlassRim: View
@@ -113,7 +117,7 @@ class MainActivity : Activity() {
         val emblem: StyleEmblemView
     )
     private val styleTiles = LinkedHashMap<RenderStyle, StyleTileViews>()
-    private val styleDotViews = ArrayList<View>(RenderStyle.entries.size)
+    private var displayedStyle: RenderStyle? = null
     private val moodChipViews = LinkedHashMap<String, TextView>()
     private val transitionChipViews = LinkedHashMap<TransitionStyle, TextView>()
     private val glassLayouts = ArrayList<LiquidGlassLayout>()
@@ -123,11 +127,14 @@ class MainActivity : Activity() {
     private var lastArtwork: Bitmap? = null
     private var lastPalette: List<Int> = emptyList()
     private var lastDotTint: Int = 0
-    private var lastAccentTint: Int = 0xFFFFFFFF.toInt()
     private var lastPlayingState: Boolean? = null
     private var cachedAudioGranted: Boolean = false
-    private var liveDotPulse: android.animation.ObjectAnimator? = null
+    private var livePlaying = false
+    private var liveDotVisible = true
+    private var displayedBpm = 0
+    private var nextTempoCheckNs = 0L
     private var receiverRegistered = false
+    private val sliderEdits = SliderEdits()
 
     private data class SliderSetting(
         val rowId: Int,
@@ -136,8 +143,11 @@ class MainActivity : Activity() {
         val caption: String,
         val defaultValue: Int = 50,
         val max: Int = 100,
+        val min: Int = 0,
         val format: (Int) -> String = { "$it%" }
     )
+
+    private fun SliderSetting.readValue() = prefs.getIntCompat(key, defaultValue).coerceIn(min, max)
 
     private data class SwitchSetting(
         val rowId: Int,
@@ -152,25 +162,25 @@ class MainActivity : Activity() {
 
     private val sliderSettings = listOf(
         SliderSetting(R.id.rowFluidTurbulence, "fluid_turbulence", "Turbulence", "Amount of folding and mixing in the field.", defaultValue = 50, max = 100),
-        SliderSetting(R.id.rowFluidDetail, "fluid_detail", "Noise detail", "1-5 noise layers. Lower values reduce GPU work.", defaultValue = 3, max = 5, format = { "${it.coerceAtLeast(1)} layers" }),
+        SliderSetting(R.id.rowFluidDetail, "fluid_detail", "Noise detail", "Fewer layers reduce GPU work.", defaultValue = 3, max = 5, min = 1, format = { if (it == 1) "1 layer" else "$it layers" }),
         SliderSetting(R.id.rowFluidPersistence, "fluid_persistence", "Fine detail strength", "How strongly smaller eddies influence the flow.", defaultValue = 50, max = 100),
         SliderSetting(R.id.rowFluidFrequency, "fluid_frequency", "Eddy frequency", "Spacing between layers of turbulent detail.", defaultValue = 15, max = 100),
         SliderSetting(R.id.rowFluidSwirl, "fluid_swirl", "Swirl", "Slowly rotate the warped color field.", defaultValue = 0, max = 100),
         SliderSetting(R.id.rowFluidStretch, "fluid_stretch", "Stretch", "Stretch the fluid horizontally or vertically.", defaultValue = 25, max = 100),
-        SliderSetting(R.id.rowFluidDirection, "fluid_direction", "Flow direction", "Direction of continuous movement.", defaultValue = 0, max = 360, format = { "$it deg" }),
+        SliderSetting(R.id.rowFluidDirection, "fluid_direction", "Flow direction", "Direction of continuous movement.", defaultValue = 0, max = 360, format = { "$it°" }),
         SliderSetting(R.id.rowFluidFlow, "fluid_flow", "Flow travel", "Strength of directional movement.", defaultValue = 0, max = 100),
         SliderSetting(R.id.rowFluidMorph, "fluid_morph", "Morph speed", "How quickly the shapes evolve.", defaultValue = 50, max = 100),
         SliderSetting(R.id.rowFluidOffsetX, "fluid_offset_x", "Color center X", "Shift the sampled artwork horizontally.", defaultValue = 50, max = 100),
         SliderSetting(R.id.rowFluidOffsetY, "fluid_offset_y", "Color center Y", "Shift the sampled artwork vertically.", defaultValue = 50, max = 100),
         SliderSetting(R.id.rowFluidContrast, "fluid_contrast", "Field contrast", "Separate or soften the colors in the field.", defaultValue = 50, max = 100),
-        SliderSetting(R.id.rowFluidIdleSpeed, "fluid_idle_speed", "Paused motion", "Motion speed while playback is paused.", defaultValue = 16, max = 100),
+        SliderSetting(R.id.rowFluidIdleSpeed, "fluid_idle_speed", "Paused motion", "At 0%, the wallpaper comes to rest when music pauses.", defaultValue = 16, max = 100),
         SliderSetting(R.id.rowFluidResponse, "fluid_response", "Pulse response", "How quickly the fluid follows audio energy.", defaultValue = 20, max = 100),
         SliderSetting(R.id.rowFluidTreble, "fluid_treble", "Treble influence", "Mix high frequencies into the audio pulse.", defaultValue = 0, max = 100),
         SliderSetting(R.id.rowAdaptiveTempoStrength, "adaptive_tempo_strength", "Tempo intensity", "How strongly BPM & song energy scale drift speed and pulse snap.", defaultValue = 60, max = 100),
-        SliderSetting(R.id.rowFluidFps, "fluid_fps", "Frame rate", "15-60 fps. Power saver overrides this to 30 fps.", defaultValue = 60, max = 60, format = { "${it.coerceAtLeast(15)} fps" }),
+        SliderSetting(R.id.rowFluidFps, "fluid_fps", "Frame rate", "Power saver limits the wallpaper to 30 fps or your lower cap.", defaultValue = 60, max = 60, min = 15, format = { "$it fps" }),
         SliderSetting(R.id.rowOgScale, "og_scale", "Field scale", "Controls how tightly the album colors fill the screen."),
-        SliderSetting(R.id.rowOgSpeed, "og_speed", "Drift speed", "The center position is the original, relaxed pace.", format = { String.format(Locale.getDefault(), "%.1f×", it / 50f) }),
-        SliderSetting(R.id.rowOgTransition, "og_transition", "Track transition", "Time taken to blend into a new album palette.", defaultValue = 16, max = 60, format = { String.format(Locale.getDefault(), "%.1f s", it.coerceAtLeast(1) / 10f) }),
+        SliderSetting(R.id.rowOgSpeed, "og_speed", "Drift speed", "The center position is the original, relaxed pace.", format = { String.format(Locale.getDefault(), "%.2f×", it / 50f) }),
+        SliderSetting(R.id.rowOgTransition, "og_transition", "Track transition", "Time taken to blend into a new album palette.", defaultValue = 16, max = 60, min = 1, format = { String.format(Locale.getDefault(), "%.1f s", it / 10f) }),
         SliderSetting(R.id.rowBeat, "beat", "Beat pulse", "Sets how strongly low frequencies push the field."),
         SliderSetting(R.id.rowOgStrength, "og_strength", "Pulse strength", "Limits the motion added by each beat."),
         SliderSetting(R.id.rowSat, "sat", "Saturation", "Adds or softens color from the current artwork."),
@@ -179,7 +189,7 @@ class MainActivity : Activity() {
         SliderSetting(R.id.rowVignette, "vignette", "Vignette", "Darken the edges to give the center more depth.", defaultValue = 0),
         SliderSetting(R.id.rowGrain, "grain", "Film grain", "A fine texture that helps break up smooth gradients.", defaultValue = 22),
         SliderSetting(R.id.rowCenterSize, "center_size", "Artwork size", "Size of the optional cover image."),
-        SliderSetting(R.id.rowCenterBlur, "center_blur", "Artwork blur", "Soften the optional cover image."),
+        SliderSetting(R.id.rowCenterBlur, "center_blur", "Artwork blur", "Soften the optional cover image.", defaultValue = 0),
         SliderSetting(R.id.rowCenterOpacity, "center_opacity", "Artwork opacity", "Transparency of the optional cover image.", defaultValue = 100),
         SliderSetting(R.id.rowWidgetScale, "widget_scale", "Text size", "Scale the title and artist on the wallpaper."),
         SliderSetting(R.id.rowPosX, "pos_x", "Horizontal position", "Move the now-playing overlay left or right."),
@@ -191,7 +201,7 @@ class MainActivity : Activity() {
         SwitchSetting(R.id.rowAdaptiveTempo, "adaptive_tempo", "Adaptive tempo", "Slows drift on chill tracks and tightens motion on upbeat music.", defaultValue = true, groupId = R.id.groupAdaptiveTempo),
         SwitchSetting(R.id.rowCenterArt, "center_art_on", "Center artwork", "Show the current cover in the wallpaper.", groupId = R.id.groupCenterArt),
         SwitchSetting(R.id.rowWidget, "widget_on", "Now-playing overlay", "Show the track title and artist.", defaultValue = true, groupId = R.id.groupWidget),
-        SwitchSetting(R.id.rowPowerSaver, "power_saver", "Power saver", "Cap wallpaper at 30 fps. Paused screens also auto-throttle to 24 fps."),
+        SwitchSetting(R.id.rowPowerSaver, "power_saver", "Power saver", "Limit motion to 30 fps and reduce detail on demanding styles."),
         SwitchSetting(R.id.rowChargingPulse, "charging_pulse", "Charging pulse", "Fire a crystal refractive wave when plugging in a charger.", defaultValue = true),
         SwitchSetting(R.id.rowOledShield, "oled_low_battery_shield", "Low-battery OLED shield", "Dim brightness, deepen OLED blacks, and pause audio below 15%.", defaultValue = true),
         SwitchSetting(R.id.rowForceDark, "force_dark_icons", "Dark system icons", "Use dark launcher icons when supported."),
@@ -202,19 +212,25 @@ class MainActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == MusicListenerService.ACTION_METADATA_CHANGED) {
                 refreshNowPlaying()
+                refreshTempoStatus(cachedAudioGranted)
             }
         }
     }
 
-    private val refreshRunnable = object : Runnable {
-        override fun run() {
-            refreshNowPlaying()
-            refreshTempoStatus(cachedAudioGranted)
-            if (receiverRegistered) uiHandler.postDelayed(this, 2500L)
+    // Share the visible preview's cadence. A separate repeating animator for a 6dp dot would
+    // otherwise keep compositing the entire activity at the panel refresh rate.
+    private val onPreviewFrame = android.view.Choreographer.FrameCallback { frameNs ->
+        flushSliderEdits()
+        if (livePlaying && liveDotVisible) {
+            val phase = (frameNs % 1_900_000_000L) * (2.0 * Math.PI / 1_900_000_000.0)
+            liveDot.alpha = 0.69f + 0.31f * kotlin.math.cos(phase).toFloat()
+        }
+        if (livePlaying && frameNs >= nextTempoCheckNs) {
+            nextTempoCheckNs = frameNs + 2_500_000_000L
+            if (displayedBpm != AdaptiveTempoTracker.liveBpm) refreshNowPlaying()
+            if (activeTabIndex == 1) refreshTempoStatus(cachedAudioGranted)
         }
     }
-
-    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -284,9 +300,6 @@ class MainActivity : Activity() {
         bindSliders(findViewById(R.id.pageStyles))
         bindSwitches(findViewById(R.id.pageStyles))
         bindActions()
-        refreshSettingsControls()
-        refreshNowPlaying()
-        refreshPermissionState()
         runEntranceAnimation()
     }
 
@@ -303,7 +316,10 @@ class MainActivity : Activity() {
 
     private fun syncShowcasePlayback() {
         val showLens = activeTabIndex == 0 || activeTabIndex == 1
-        val shouldRun = activityResumed && !isFullscreenPeek && showLens && showcaseScrolledVisible
+        val settingsVisible = activityResumed && !isFullscreenPeek
+        val shouldRun = settingsVisible && showLens && showcaseScrolledVisible
+        previewShowcase.frameObserver = if (shouldRun) onPreviewFrame else null
+        previewView.frameObserver = if (settingsVisible && !shouldRun) onPreviewFrame else null
         if (shouldRun) previewShowcase.onResume() else previewShowcase.onPause()
     }
 
@@ -315,7 +331,7 @@ class MainActivity : Activity() {
             topHeaderBar.translationY = -scrollY * 0.12f
             topAuraGlow.alpha = 1f - progress * 0.45f
 
-            // Pause the 60 fps hero showcase whenever it scrolls off-screen to save GPU battery.
+            liveDotVisible = liveDot.getLocalVisibleRect(visRect)
             val visibleNow = stylePreviewCard.getLocalVisibleRect(visRect) && visRect.height() > dp(12)
             if (visibleNow != showcaseScrolledVisible) {
                 showcaseScrolledVisible = visibleNow
@@ -424,13 +440,13 @@ class MainActivity : Activity() {
             2 -> bindOverlaysPage(inflated)
             3 -> bindSystemPage(inflated)
         }
-        refreshSettingsControls(inflated)
         return inflated
     }
 
     private fun bindTunePage(root: View) {
         tempoStatusView = root.findViewById(R.id.textTempoStatus)
         tuneResetHintView = root.findViewById(R.id.textTuneResetHint)
+        updateCustomizedSliderHint()
         audioButton = root.findViewById<Button>(R.id.btnAudioPermission)?.also { btn ->
             attachGlassPressSpring(btn)
             btn.setOnClickListener {
@@ -457,7 +473,6 @@ class MainActivity : Activity() {
                 if (advView != null) {
                     advancedFluidGroup = advView
                     bindSliders(advView)
-                    refreshSettingsControls(advView)
                 }
             }
             toggleAdvancedBtn.text = if (advancedFluidExpanded) {
@@ -577,6 +592,7 @@ class MainActivity : Activity() {
     private fun selectTab(index: Int, animate: Boolean) {
         val clamped = index.coerceIn(0, pageViews.lastIndex)
         val changed = clamped != activeTabIndex
+        if (changed) flushSliderEdits()
         val targetPage = ensurePageInflated(clamped)
         activeTabIndex = clamped
         for ((i, tab) in tabViews.withIndex()) {
@@ -623,6 +639,8 @@ class MainActivity : Activity() {
                 .setInterpolator(tabEase)
                 .start()
         }
+        if (clamped == 3) refreshBatteryStatus()
+        if (clamped == 1) refreshTempoStatus(cachedAudioGranted)
         syncShowcasePlayback()
     }
 
@@ -632,9 +650,9 @@ class MainActivity : Activity() {
         )
     ) {
         previewHintView.text = if (activeTabIndex == 0) {
-            "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size} · SWIPE"
+            "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size}  ·  TAP TO PULSE"
         } else {
-            "LIVE · TUNE"
+            "FULL SCREEN"
         }
     }
 
@@ -786,12 +804,14 @@ class MainActivity : Activity() {
         if (isFullscreenPeek) return
         val overlay = ensureFullscreenPeekInflated() ?: return
         val controls = fullscreenControlsBar ?: return
+        flushSliderEdits()
         isFullscreenPeek = true
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        previewShowcase.onPause()
+        syncShowcasePlayback()
+        topAuraGlow.visibility = View.INVISIBLE
         previewView.maxFps = 60f
         applyBackdropBlur(false)
         mainScroll.animate().alpha(0f).setDuration(200L).withEndAction {
@@ -828,6 +848,7 @@ class MainActivity : Activity() {
         }
 
         mainScroll.visibility = View.VISIBLE
+        topAuraGlow.visibility = View.VISIBLE
         bottomActionBar.visibility = View.VISIBLE
         mainScroll.animate().alpha(1f).setDuration(220L).start()
         bottomActionBar.animate().alpha(1f).setDuration(220L).start()
@@ -848,25 +869,9 @@ class MainActivity : Activity() {
     private fun bindStylePicker() {
         styleGridContainer.removeAllViews()
         styleTiles.clear()
-        styleDotsRow.removeAllViews()
-        styleDotViews.clear()
-
-        for (index in RenderStyle.entries.indices) {
-            val dot = View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(99).toFloat()
-                    setColor(0x52FFFFFF)
-                }
-            }
-            val lp = LinearLayout.LayoutParams(dp(4), dp(4)).apply {
-                if (index > 0) marginStart = dp(5)
-            }
-            styleDotsRow.addView(dot, lp)
-            styleDotViews.add(dot)
-        }
-
-        val rows = RenderStyle.entries.chunked(2)
+        val config = resources.configuration
+        val columns = if (config.screenWidthDp / config.fontScale < 365f) 1 else 2
+        val rows = RenderStyle.entries.chunked(columns)
         for ((rowIndex, pair) in rows.withIndex()) {
             val rowLayout = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -885,7 +890,7 @@ class MainActivity : Activity() {
                 rowLayout.addView(tileViews.tile, tileParams)
                 styleTiles[style] = tileViews
             }
-            if (pair.size == 1) {
+            if (pair.size < columns) {
                 val spacer = View(this)
                 rowLayout.addView(
                     spacer,
@@ -1029,6 +1034,7 @@ class MainActivity : Activity() {
             attachGlassPressSpring(chip)
             chip.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                flushSliderEdits()
                 val editor = prefs.edit()
                 mood.ints.forEach { (k, v) -> editor.putInt(k, v) }
                 mood.booleans.forEach { (k, v) -> editor.putBoolean(k, v) }
@@ -1143,28 +1149,34 @@ class MainActivity : Activity() {
     }
 
     private fun selectRenderStyle(style: RenderStyle) {
-        prefs.edit().putString(RenderStyle.PREF_KEY, style.prefValue).apply()
-        refreshStyleSelection(style)
-        refreshBatteryStatus()
-        DiffuseAppWidgetProvider.requestUpdate(this)
-        previewShowcase.triggerPulse(0.75f)
+        if (style != displayedStyle) {
+            prefs.edit().putString(RenderStyle.PREF_KEY, style.prefValue).apply()
+            refreshStyleSelection(style)
+            refreshBatteryStatus()
+            DiffuseAppWidgetProvider.requestUpdate(this)
+        }
         previewView.triggerPulse(0.65f)
+        if (isFullscreenPeek) {
+            peekStyleNameView?.let { p ->
+                p.animate().cancel()
+                p.alpha = 0.55f
+                p.animate().alpha(1f).setDuration(190L).setInterpolator(tabEase).start()
+            }
+            return
+        }
+        if (activeTabIndex > 1 || !showcaseScrolledVisible) return
+        previewShowcase.triggerPulse(0.75f)
         // Subtle optical specular flash, typography crossfade & glass breath on the showcase lens.
         styleNameView.animate().cancel()
         styleNameView.alpha = 0.55f
         styleNameView.animate().alpha(1f).setDuration(190L).setInterpolator(tabEase).start()
-        peekStyleNameView?.let { p ->
-            p.animate().cancel()
-            p.alpha = 0.55f
-            p.animate().alpha(1f).setDuration(190L).setInterpolator(tabEase).start()
-        }
         previewFlashOverlay.animate().cancel()
         previewFlashOverlay.alpha = 0.16f
         previewFlashOverlay.animate().alpha(0f).setDuration(240L).setInterpolator(tabEase).start()
         stylePreviewCard.animate().cancel()
         stylePreviewCard.scaleX = 0.988f
         stylePreviewCard.scaleY = 0.988f
-        stylePreviewCard.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(tabEase).start()
+        stylePreviewCard.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(tabEase).start()
     }
 
     private fun refreshStyleSelection(
@@ -1172,51 +1184,28 @@ class MainActivity : Activity() {
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
         )
     ) {
-        rendererPill.text = activeStyle.pillLabel
-        styleNameView.text = activeStyle.prefValue
-        styleDescriptionView.text = activeStyle.description
         peekStyleNameView?.text = activeStyle.prefValue
         peekMetaView?.text = "${activeStyle.ordinal + 1} / ${RenderStyle.entries.size}  ·  Swipe or tap"
-        updatePreviewHintLabel(activeStyle)
         val activeDotColor = activeDotHarmonizedColor()
+        styleDotsRow.select(activeStyle, activeDotColor, activityResumed && !isFullscreenPeek)
+        (styleTiles[activeStyle]?.activeDot?.background as? GradientDrawable)?.setColor(activeDotColor)
+        if (displayedStyle == activeStyle) return
+        displayedStyle = activeStyle
+        rendererPill.text = activeStyle.pillLabel
+        rendererPill.contentDescription = "${activeStyle.prefValue}. Tap for next style"
+        styleNameView.text = activeStyle.prefValue
+        styleDescriptionView.text = activeStyle.description
+        updatePreviewHintLabel(activeStyle)
         for ((style, views) in styleTiles) {
             val selected = style == activeStyle
+            if (views.tile.isSelected == selected) continue
             views.tile.setBackgroundResource(
                 if (selected) R.drawable.style_tile_selected_bg else R.drawable.style_tile_bg
             )
             views.tile.isSelected = selected
             views.subtitle.setTextColor(if (selected) 0xE6FFFFFF.toInt() else 0x94FFFFFF.toInt())
             views.activeDot.visibility = if (selected) View.VISIBLE else View.INVISIBLE
-            if (selected) {
-                (views.activeDot.background as? GradientDrawable)?.setColor(activeDotColor)
-            }
             views.emblem.setActive(selected)
-        }
-        for ((index, dot) in styleDotViews.withIndex()) {
-            val selected = index == activeStyle.ordinal
-            val lp = dot.layoutParams
-            val targetW = if (selected) dp(18) else dp(4)
-            if (lp.width != targetW) {
-                if (dot.isLaidOut) {
-                    val startW = lp.width
-                    (dot.tag as? android.animation.ValueAnimator)?.cancel()
-                    dot.tag = android.animation.ValueAnimator.ofInt(startW, targetW).apply {
-                        duration = 200L
-                        interpolator = tabEase
-                        addUpdateListener { anim ->
-                            dot.layoutParams.width = anim.animatedValue as Int
-                            dot.requestLayout()
-                        }
-                        start()
-                    }
-                } else {
-                    lp.width = targetW
-                    dot.layoutParams = lp
-                }
-            }
-            (dot.background as? GradientDrawable)?.setColor(
-                if (selected) activeDotColor else 0x52FFFFFF
-            )
         }
     }
 
@@ -1228,12 +1217,26 @@ class MainActivity : Activity() {
         return Color.argb(248, r, g, b)
     }
 
-    private fun styleSliderValuePill(valueView: TextView, current: Int, defaultValue: Int) {
-        val modified = current != defaultValue
-        valueView.setBackgroundResource(
-            if (modified) R.drawable.liquid_value_pill_modified else R.drawable.liquid_value_pill
-        )
-        valueView.setTextColor(if (modified) 0xFFFFFFFF.toInt() else 0xC8FFFFFF.toInt())
+    private fun showSliderValue(value: TextView, setting: SliderSetting, progress: Int) {
+        val label = setting.format(progress)
+        if (value.text != label) value.text = label
+        val modified = progress != setting.defaultValue
+        if (value.tag == modified) return
+        value.tag = modified
+        value.setBackgroundResource(if (modified) R.drawable.liquid_value_pill_modified else R.drawable.liquid_value_pill)
+        value.setTextColor(if (modified) Color.WHITE else 0xC8FFFFFF.toInt())
+        value.isClickable = modified
+        value.isFocusable = modified
+        value.contentDescription = if (modified) {
+            "Reset ${setting.label} to ${setting.format(setting.defaultValue)}"
+        } else null
+    }
+
+    private fun flushSliderEdits() {
+        if (!sliderEdits.hasPending) return
+        val editor = prefs.edit()
+        sliderEdits.drain { key, value -> editor.putInt(key, value) }
+        editor.apply()
     }
 
     private fun bindSliders(scope: View = mainContainer) {
@@ -1248,49 +1251,48 @@ class MainActivity : Activity() {
             caption.text = setting.caption
             caption.visibility = View.VISIBLE
             seek.max = setting.max
-            seek.min = when (setting.key) { "fluid_detail" -> 1; "fluid_fps" -> 15; else -> 0 }
-            val current = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
+            seek.min = setting.min
+            val current = setting.readValue()
             seek.progress = current
-            value.text = setting.format(current)
-            styleSliderValuePill(value, current, setting.defaultValue)
             seek.contentDescription = setting.label
             value.setOnClickListener {
                 if (seek.progress != setting.defaultValue) {
                     value.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     seek.progress = setting.defaultValue
-                    prefs.edit().putInt(setting.key, setting.defaultValue).apply()
-                    styleSliderValuePill(value, setting.defaultValue, setting.defaultValue)
+                    sliderEdits.queue(setting.key, setting.defaultValue, setting.defaultValue)
+                    flushSliderEdits()
                     setActiveMoodChip(null)
                     updateCustomizedSliderHint()
-                    if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
                     showToast("${setting.label} reset")
                 }
             }
+            showSliderValue(value, setting, current)
             var lastTrackedProgress = current
+            var dragging = false
             seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    value.text = setting.format(progress)
-                    styleSliderValuePill(value, progress, setting.defaultValue)
+                    showSliderValue(value, setting, progress)
                     if (fromUser) {
                         if (progress == setting.defaultValue && lastTrackedProgress != setting.defaultValue) {
                             seek.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         }
-                        lastTrackedProgress = progress
-                        prefs.edit().putInt(setting.key, progress).apply()
+                        if (sliderEdits.queue(setting.key, progress, setting.defaultValue)) updateCustomizedSliderHint()
+                        // Keyboard and accessibility changes need no touch-up to take effect.
+                        if (!dragging) flushSliderEdits()
                         if (activeMoodLabel != null) setActiveMoodChip(null)
-                        updateCustomizedSliderHint()
-                        if (setting.key == "fluid_fps" || setting.key == "fluid_detail") refreshBatteryStatus()
                     }
+                    lastTrackedProgress = progress
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    dragging = true
                     lastTrackedProgress = seek.progress
-                    value.setTextColor(0xFFFFFFFF.toInt())
                     value.animate().scaleX(1.10f).scaleY(1.10f).setDuration(110L).start()
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    styleSliderValuePill(value, seek.progress, setting.defaultValue)
+                    dragging = false
+                    flushSliderEdits()
                     value.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 }
             })
@@ -1309,6 +1311,7 @@ class MainActivity : Activity() {
             caption.visibility = View.VISIBLE
             toggle.setChecked(prefs.getBooleanCompat(setting.key, setting.defaultValue), animate = false)
             toggle.contentDescription = setting.label
+            setting.groupId?.let { updateExpandableGroup(it, toggle.isChecked, animate = false) }
             toggle.setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(setting.key, checked).apply()
                 setting.groupId?.let { updateExpandableGroup(it, checked, animate = true) }
@@ -1325,19 +1328,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshSettingsControls(scope: View = mainContainer) {
+    private fun refreshSettingsControls() {
         for (setting in sliderSettings) {
-            val row = scope.findViewById<View>(setting.rowId) ?: continue
+            // Include controls behind unopened ViewStubs in the review count.
+            val progress = setting.readValue()
+            sliderEdits.observe(setting.key, progress, setting.defaultValue)
+            val row = mainContainer.findViewById<View>(setting.rowId) ?: continue
             val seek = row.findViewById<SeekBar>(R.id.sliderBar) ?: continue
-            val value = row.findViewById<TextView>(R.id.sliderValue) ?: continue
-            val progress = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
             if (seek.progress != progress) seek.progress = progress
-            value.text = setting.format(progress)
-            styleSliderValuePill(value, progress, setting.defaultValue)
         }
 
         for (setting in switchSettings) {
-            val row = scope.findViewById<View>(setting.rowId) ?: continue
+            val row = mainContainer.findViewById<View>(setting.rowId) ?: continue
             val toggle = row.findViewById<LiquidGlassSwitch>(R.id.switchToggle) ?: continue
             val desired = prefs.getBooleanCompat(setting.key, setting.defaultValue)
             toggle.setChecked(desired, animate = false, notifyListener = false)
@@ -1345,37 +1347,72 @@ class MainActivity : Activity() {
                 updateExpandableGroup(it, desired, animate = false)
             }
         }
-        if (scope === mainContainer) {
-            refreshStyleSelection()
-            refreshTransitionSelection()
-            refreshBatteryStatus()
-            updateSourceButtonLabels()
-        }
+        refreshStyleSelection()
+        refreshTransitionSelection()
+        refreshBatteryStatus()
+        if (pageViews[2] != null) updateSourceButtonLabels()
         updateCustomizedSliderHint()
     }
 
     private fun updateCustomizedSliderHint() {
-        var customized = 0
-        for (setting in sliderSettings) {
-            val current = prefs.getIntCompat(setting.key, setting.defaultValue).coerceIn(0, setting.max)
-            if (current != setting.defaultValue) customized++
+        val count = sliderEdits.count
+        fun update(hint: TextView?) {
+            if (hint == null || hint.tag == count) return
+            hint.tag = count
+            hint.text = if (count > 0) "Review changes · $count" else "Tap a value to reset"
+            hint.setTextColor(if (count > 0) Color.WHITE else 0xBCFFFFFF.toInt())
+            hint.setBackgroundResource(if (count > 0) R.drawable.tuning_review_bg else 0)
+            hint.setOnClickListener(if (count > 0) reviewClick else null)
+            hint.isClickable = count > 0
+            hint.isFocusable = count > 0
         }
-        val targets = arrayOf(essentialsHintView, tuneResetHintView)
-        for (hint in targets) {
-            if (hint == null) continue
-            if (customized > 0) {
-                hint.text = "$customized tuned · reset"
-                hint.setTextColor(0xC8FFFFFF.toInt())
-                hint.setOnClickListener {
-                    hint.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    confirmReset()
-                }
-            } else {
-                hint.text = "Tap value to reset"
-                hint.setTextColor(0x60FFFFFF.toInt())
-                hint.setOnClickListener(null)
-                hint.isClickable = false
+        update(essentialsHintView)
+        update(tuneResetHintView)
+    }
+
+    private val reviewClick = View.OnClickListener {
+        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        flushSliderEdits()
+        showSliderReview()
+    }
+
+    private fun showSliderReview() {
+        val changed = sliderSettings.filter { sliderEdits.isModified(it.key) }
+        if (changed.isEmpty()) return
+        val checked = BooleanArray(changed.size)
+        val rows = changed.map { setting ->
+            val now = setting.format(setting.readValue())
+            val original = setting.format(setting.defaultValue)
+            SpannableString("${setting.label}\n$now  →  $original default").apply {
+                val start = setting.label.length + 1
+                setSpan(RelativeSizeSpan(0.83f), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(0xC0FFFFFF.toInt()), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+        }.toTypedArray()
+        val dialog = showGlassDialog(
+            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Your adjustments")
+                .setMultiChoiceItems(rows, checked) { d, index, selected ->
+                    checked[index] = selected
+                    (d as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = checked.any { it }
+                }
+                .setNeutralButton("All", null)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset selected") { _, _ ->
+                    val editor = prefs.edit()
+                    changed.forEachIndexed { i, setting -> if (checked[i]) editor.remove(setting.key) }
+                    editor.apply()
+                    setActiveMoodChip(null)
+                    refreshSettingsControls()
+                }
+        )
+        val reset = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        reset.isEnabled = false
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val select = !checked.all { it }
+            checked.fill(select)
+            for (i in checked.indices) dialog.listView.setItemChecked(i, select)
+            reset.isEnabled = select
         }
     }
 
@@ -1390,24 +1427,16 @@ class MainActivity : Activity() {
         val statusView = batteryStatusView ?: return
         val powerSaver = prefs.getBooleanCompat("power_saver", false)
         val oledShieldOn = prefs.getBooleanCompat("oled_low_battery_shield", true)
-        val fpsCap = if (powerSaver) 30 else prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60)
-        val layers = prefs.getIntCompat("fluid_detail", 3).coerceIn(1, 5)
-        val fpsLabel = if (fpsCap <= 24) "${fpsCap} fps" else "24–${fpsCap} fps"
-        val modeTag = if (powerSaver) "Eco" else "Adaptive"
-        val activeStyle = RenderStyle.fromPreference(
-            prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
-        )
-        val scalePct = when {
-            DiffuseWallpaperService.liveOledShieldActive -> if (activeStyle.renderScale <= 0.55f) 42 else 50
-            powerSaver -> (minOf(activeStyle.renderScale, 0.62f) * 100f).toInt()
-            else -> (activeStyle.renderScale * 100f).toInt()
-        }
+        val fpsCap = prefs.getIntCompat("fluid_fps", 60).coerceIn(15, if (powerSaver) 30 else 60)
+        val modeTag = if (powerSaver) "Power saver" else "Adaptive"
+        val paused = prefs.getIntCompat("fluid_idle_speed", 16)
+        val idleLabel = if (paused == 0 || prefs.getIntCompat("og_speed", 50) == 0) "Still when paused" else "Paused motion $paused%"
         val shieldTag = when {
-            DiffuseWallpaperService.liveOledShieldActive -> "OLED shield ACTIVE"
-            oledShieldOn -> "OLED shield <15%"
+            oledShieldOn && DiffuseWallpaperService.liveOledShieldActive -> "OLED shield active"
+            oledShieldOn -> "OLED shield at 15%"
             else -> "OLED shield off"
         }
-        statusView.text = "$modeTag $fpsLabel · ${scalePct}% GPU layer · ${layers}L FP16 · $shieldTag"
+        statusView.text = "$modeTag · Up to $fpsCap fps\n$idleLabel · $shieldTag"
     }
 
     private fun updateExpandableGroup(groupId: Int, expanded: Boolean, animate: Boolean) {
@@ -1499,7 +1528,10 @@ class MainActivity : Activity() {
                 showToast("Unpinned \"${pinned.title}\"")
                 return@setOnClickListener
             }
-            val currentSnap = PaletteHistoryStore.getHistory(this).firstOrNull()
+            val id = PaletteHistoryStore.buildSnapshotId(MusicListenerService.currentTitle, MusicListenerService.currentArtist)
+            val currentSnap = if (MusicListenerService.currentPaletteReady()) {
+                PaletteHistoryStore.getHistory(this).firstOrNull { it.id == id }
+            } else null
             if (currentSnap != null) {
                 PaletteHistoryStore.pin(this, currentSnap)
                 refreshNowPlaying()
@@ -1508,7 +1540,7 @@ class MainActivity : Activity() {
                 showToast("Pinned \"${currentSnap.title}\"")
             } else {
                 previewShowcase.triggerPulse(0.85f)
-                showToast("Play a track to pin its vibe")
+                showToast(if (livePlaying) "Waiting for the current artwork" else "Play a track to pin its colors")
             }
         }
     }
@@ -1600,11 +1632,13 @@ class MainActivity : Activity() {
             pinned != null -> pinned.title
             else -> "Nothing playing"
         }
-        val livePlaying = !waiting && MusicListenerService.currentIsPlaying
-        syncLiveDotPulse(active = activityResumed && livePlaying, lit = livePlaying || pinned != null)
+        livePlaying = !waiting && MusicListenerService.currentIsPlaying
+        if (!livePlaying) liveDot.alpha = if (pinned != null) 1f else 0.30f
+        albumArtView.contentDescription = if (pinned != null) "Unpin ${pinned.title}" else "Pin the current album colors"
 
         val artist = MusicListenerService.currentArtist.trim()
         val liveBpm = if (!waiting && MusicListenerService.currentIsPlaying) AdaptiveTempoTracker.liveBpm else 0
+        displayedBpm = liveBpm
         artistView.text = when {
             !waiting && artist.isNotBlank() && artist != "Waiting for music..." -> when {
                 MusicListenerService.currentIsPlaying && liveBpm > 0 -> "$artist  ·  $liveBpm BPM"
@@ -1653,6 +1687,7 @@ class MainActivity : Activity() {
             btnMediaPlayPause.setImageResource(
                 if (playingNow) R.drawable.ic_pause else R.drawable.ic_play
             )
+            btnMediaPlayPause.contentDescription = if (playingNow) "Pause" else "Play"
         }
         if (colors != lastPalette) {
             renderPalette(colors)
@@ -1680,7 +1715,6 @@ class MainActivity : Activity() {
             val g = (255 * 0.72f + Color.green(dotTint) * 0.28f).toInt().coerceIn(0, 255)
             val b = (255 * 0.72f + Color.blue(dotTint) * 0.28f).toInt().coerceIn(0, 255)
             val rimColor = Color.argb(110, r, g, b)
-            lastAccentTint = rimColor
             previewGlassRim.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(24).toFloat()
@@ -1996,10 +2030,11 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun showGlassDialog(builder: AlertDialog.Builder) {
+    private fun showGlassDialog(builder: AlertDialog.Builder): AlertDialog {
         val dialog = builder.create()
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(R.drawable.liquid_glass_dialog_bg)
+        return dialog
     }
 
     override fun onStart() {
@@ -2015,15 +2050,9 @@ class MainActivity : Activity() {
             receiverRegistered = true
         }
         MusicListenerService.setAppVisible(true)
-        MusicListenerService.forceCheck()
-        refreshNowPlaying()
-        refreshPermissionState()
-        uiHandler.removeCallbacks(refreshRunnable)
-        uiHandler.post(refreshRunnable)
     }
 
     override fun onStop() {
-        uiHandler.removeCallbacks(refreshRunnable)
         MusicListenerService.setAppVisible(false)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(metadataReceiver) }
@@ -2032,27 +2061,12 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    private fun syncLiveDotPulse(active: Boolean, lit: Boolean) {
-        if (active) {
-            val anim = liveDotPulse ?: android.animation.ObjectAnimator.ofFloat(liveDot, View.ALPHA, 1f, 0.38f).apply {
-                duration = 950L
-                repeatMode = android.animation.ValueAnimator.REVERSE
-                repeatCount = android.animation.ValueAnimator.INFINITE
-                liveDotPulse = this
-            }
-            if (!anim.isRunning) anim.start()
-        } else {
-            liveDotPulse?.cancel()
-            liveDot.alpha = if (lit) 1f else 0.30f
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         activityResumed = true
         previewView.onResume()
         syncShowcasePlayback()
-        refreshStyleSelection()
+        refreshSettingsControls()
         refreshPermissionState()
         refreshWallpaperStatus()
         refreshNowPlaying()
@@ -2060,8 +2074,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         activityResumed = false
-        liveDotPulse?.cancel()
-        for (dot in styleDotViews) (dot.tag as? android.animation.ValueAnimator)?.cancel()
+        flushSliderEdits()
+        styleDotsRow.snapToSelection()
         previewShowcase.onPause()
         previewView.onPause()
         super.onPause()

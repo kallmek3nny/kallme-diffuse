@@ -98,7 +98,6 @@ internal class DeskModeController(
         if (started) return
         started = true
         MusicListenerService.setDreamVisible(true)
-        MusicListenerService.forceCheck()
         previewView.onResume()
         if (!receiverRegistered) {
             val filter = IntentFilter().apply {

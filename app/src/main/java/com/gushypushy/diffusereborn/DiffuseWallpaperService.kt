@@ -125,7 +125,12 @@ class DiffuseWallpaperService : WallpaperService() {
                 when (intent?.action) {
                     MusicListenerService.ACTION_SURGE -> {
                         surgeProgress = 1.0f
-                        staticFrameDrawn = false
+                        wakeRenderer()
+                    }
+                    MusicListenerService.ACTION_METADATA_CHANGED -> {
+                        // Includes pin/unpin and playback-only updates on the same album.
+                        if (drawing) syncVisualizerWithPlayback()
+                        wakeRenderer()
                     }
                     ACTION_CHARGE_PULSE -> triggerChargePulse()
                 }
@@ -140,7 +145,6 @@ class DiffuseWallpaperService : WallpaperService() {
         private var isChargingPulseEnabled = true
         private var isOledShieldEnabled = true
         private var lastOledShieldActive = false
-        private var lastPinnedStateVersion = -1L
         private var thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { powerManager.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
         } else {
@@ -150,6 +154,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
             thermalStatus = status
             updateEffectiveFrameRate()
+            wakeRenderer()
         }
         private val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -167,10 +172,12 @@ class DiffuseWallpaperService : WallpaperService() {
                     Intent.ACTION_USER_PRESENT -> {
                         keyguardLocked = false
                         updateEffectiveFrameRate()
+                        wakeRenderer()
                     }
                     PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
                         systemPowerSave = powerManager.isPowerSaveMode
                         updateEffectiveFrameRate()
+                        wakeRenderer()
                     }
                     Intent.ACTION_BATTERY_LOW -> {
                         batteryLow = true
@@ -196,7 +203,7 @@ class DiffuseWallpaperService : WallpaperService() {
         private fun triggerChargePulse() {
             chargePulseProgress = 1.0f
             if (surgeProgress < 0.85f) surgeProgress = 0.85f
-            staticFrameDrawn = false
+            wakeRenderer()
             updateEffectiveFrameRate()
         }
 
@@ -222,7 +229,7 @@ class DiffuseWallpaperService : WallpaperService() {
             if (active != lastOledShieldActive) {
                 lastOledShieldActive = active
                 buildOgTuneFilter()
-                staticFrameDrawn = false
+                wakeRenderer()
                 if (drawing) syncVisualizerWithPlayback()
             }
             updateEffectiveFrameRate()
@@ -353,7 +360,6 @@ class DiffuseWallpaperService : WallpaperService() {
         private var fluidResponse = 1f
         private var fluidTreble = 0f
         private var lastTune = Triple(Float.NaN, Float.NaN, Float.NaN)
-        private var appliedArtTuning = Triple(-1f, -1, -1f)
         private var currentStyle: RenderStyle = RenderStyle.OG_DIFFUSE
         private var compiledStyle: RenderStyle? = null
         private var currentTransitionStyle: TransitionStyle = TransitionStyle.CROSSFADE
@@ -459,7 +465,8 @@ class DiffuseWallpaperService : WallpaperService() {
         private var appliedFrameRate = 0f
         private var slowDriftCapActive = false
         private var pausedIdleSec = 0f
-        private var staticFrameDrawn = false
+        private var parked = false
+        private var settingsDirty = false
         private val slowMotionFactor = 0.25f
         private var lastFrameTimeNs = System.nanoTime()
         private var lastDrawTimeNs = 0L
@@ -480,6 +487,7 @@ class DiffuseWallpaperService : WallpaperService() {
 
                 val filter = IntentFilter().apply {
                     addAction(MusicListenerService.ACTION_SURGE)
+                    addAction(MusicListenerService.ACTION_METADATA_CHANGED)
                     addAction(ACTION_CHARGE_PULSE)
                 }
                 val screenFilter = IntentFilter().apply {
@@ -494,7 +502,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 }
 
                 if (Build.VERSION.SDK_INT >= 33) {
-                    registerReceiver(surgeReceiver, filter, Context.RECEIVER_EXPORTED)
+                    registerReceiver(surgeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                     registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_EXPORTED)
                 } else {
                     registerReceiver(surgeReceiver, filter)
@@ -524,10 +532,9 @@ class DiffuseWallpaperService : WallpaperService() {
                 prefs.unregisterOnSharedPreferenceChangeListener(this)
                 vignetteBitmap?.recycle()
                 vignetteShader = null
-                if (centerArtBitmap != null && centerArtBitmap !== MusicListenerService.currentAlbumArt) {
-                    centerArtBitmap?.recycle()
-                }
+                // Crisp center art is borrowed from the listener and can still be in a crossfade.
                 centerArtBitmap = null
+                lastProcessedArt = null
                 // Drop pending main-thread publishes; shared fields from DiffuseFieldBuilder are
                 // released via nulling (never recycled manually since previews may still sample them).
                 ogFieldHandler.removeCallbacksAndMessages(null)
@@ -577,7 +584,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     }
                     inkTrails.move(event.getX(pointer), event.getY(pointer), event.eventTime)
                     hasInkTrails = true
-                    staticFrameDrawn = false
+                    wakeRenderer()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> inkPointerId = MotionEvent.INVALID_POINTER_ID
                 MotionEvent.ACTION_POINTER_UP -> {
@@ -641,16 +648,28 @@ class DiffuseWallpaperService : WallpaperService() {
                 vignetteShaderW = 0
                 vignetteShaderH = 0
                 ogUniformsDirty = true
-                staticFrameDrawn = false
+                wakeRenderer()
                 clearInkTrails()
             }
             liveRenderScalePercent = (currentStyle.renderScale * 100f).toInt()
             applySurfaceFrameRate()
         }
 
+        override fun onSurfaceRedrawNeeded(holder: android.view.SurfaceHolder?) {
+            super.onSurfaceRedrawNeeded(holder)
+            wakeRenderer()
+        }
+
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
             if (key == "allowed_apps" || key == "blocked_apps") return
-            updateSettings()
+            // Preview edits and preset loads may deliver dozens of keys in a single frame.
+            // Icon hints and shield state also have consumers outside the render loop.
+            if (key == null || key == "force_dark_icons" || key == "oled_low_battery_shield") {
+                updateSettings()
+            } else {
+                settingsDirty = true
+                wakeRenderer()
+            }
         }
 
         override fun onComputeColors(): WallpaperColors? {
@@ -667,13 +686,8 @@ class DiffuseWallpaperService : WallpaperService() {
             return super.onComputeColors()
         }
 
-        /**
-         * Reads the OG Diffuse settings contract. This build ships exactly one renderer (the faithful
-         * OG Diffuse pipeline), so only the keys that renderer actually consumes are read here. Keys
-         * belonging to the retired blob/glass/fluid modes are gone; leftover values in the prefs file
-         * from older builds are simply ignored.
-         */
         private fun updateSettings() {
+            settingsDirty = false
             // --- Field (the three graphics sliders the original app exposed) ---
             ogUserScale = (prefs.getIntCompat("og_scale", 50).toFloat() / 100f) * 1.2f + 0.4f
             ogUserSpeed = (prefs.getIntCompat("og_speed", 50).toFloat() / 50f)
@@ -712,17 +726,25 @@ class DiffuseWallpaperService : WallpaperService() {
             if (isWidgetEnabled) {
                 titlePaint.textSize = 50f * userWidgetScale
                 artistPaint.textSize = 35f * userWidgetScale
+            } else {
+                // Disabling the overlay mid-fade must not leave the frame rate in burst mode.
+                activeArt = null
+                oldArt = null
+                artFadeProgress = 1f
             }
             userPosX = prefs.getIntCompat("pos_x", 50).toFloat() / 100f
             userPosY = prefs.getIntCompat("pos_y", 50).toFloat() / 100f
 
             // --- Album art centrepiece ---
             isCenterArtEnabled = prefs.getBooleanCompat("center_art_on", false)
-            centerArtBlur = prefs.getIntCompat("center_blur", 0).toFloat() / 100f
+            val blur = prefs.getIntCompat("center_blur", 0).toFloat() / 100f
+            if (!isCenterArtEnabled || blur != centerArtBlur) {
+                lastProcessedArt = null
+                centerArtBitmap = null
+            }
+            centerArtBlur = blur
             centerArtOpacity = (prefs.getIntCompat("center_opacity", 100).toFloat() / 100f * 255).toInt()
             centerArtScale = 0.5f + (prefs.getIntCompat("center_size", 50).toFloat() / 50f)
-            val artTuning = Triple(centerArtBlur, centerArtOpacity, centerArtScale)
-            if (artTuning != appliedArtTuning) { lastProcessedArt = null; appliedArtTuning = artTuning }
 
             // --- System ---
             isPowerSaver = prefs.getBooleanCompat("power_saver", false)
@@ -782,11 +804,10 @@ class DiffuseWallpaperService : WallpaperService() {
             fluidPausedSpeed = prefs.getIntCompat("fluid_idle_speed", 16) / 100f
             fluidResponse = 0.2f + prefs.getIntCompat("fluid_response", 20) / 100f * 4f
             fluidTreble = prefs.getIntCompat("fluid_treble", 0) / 100f
-            TARGET_FPS = if (isPowerSaver) 30f else prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60).toFloat()
+            TARGET_FPS = prefs.getIntCompat("fluid_fps", 60).coerceIn(15, 60).toFloat()
             liveRenderScalePercent = (currentStyle.renderScale * 100f).toInt()
             ogUniformsDirty = true
-            staticFrameDrawn = false
-            refreshAudioPermissionCache()
+            wakeRenderer()
             syncBatteryShieldState()
             if (drawing) {
                 syncVisualizerWithPlayback()
@@ -884,7 +905,9 @@ class DiffuseWallpaperService : WallpaperService() {
         private fun updateDrawingState() {
             val shouldDraw = screenOn && wallpaperVisible && surfaceReady && !engineDestroyed
             if (drawing == shouldDraw) return
+            if (shouldDraw && settingsDirty) updateSettings()
             drawing = shouldDraw
+            parked = false
             if (drawing) {
                 if (activeEngines++ == 0) MusicListenerService.setHomeState(true)
                 refreshAudioPermissionCache()
@@ -895,7 +918,6 @@ class DiffuseWallpaperService : WallpaperService() {
                 lastDrawTimeNs = 0L
                 ogPendingDtSec = 0f
                 pausedIdleSec = 0f
-                staticFrameDrawn = false
                 debugLastTimeNs = lastFrameTimeNs
                 frames = 0
                 updateEffectiveFrameRate()
@@ -915,8 +937,19 @@ class DiffuseWallpaperService : WallpaperService() {
             }
         }
 
+        /** Only a parked, visible engine has no scheduled callback. Repeated events coalesce. */
+        private fun wakeRenderer() {
+            if (!drawing || !parked) return
+            parked = false
+            lastFrameTimeNs = System.nanoTime()
+            lastDrawTimeNs = 0L
+            ogPendingDtSec = 0f
+            choreographer.postFrameCallback(this)
+        }
+
         override fun doFrame(frameTimeNanos: Long) {
             if (!drawing) return
+            if (settingsDirty) updateSettings()
             val dtNs = frameTimeNanos - lastFrameTimeNs
             lastFrameTimeNs = frameTimeNanos
 
@@ -927,10 +960,14 @@ class DiffuseWallpaperService : WallpaperService() {
             val isPlayingNow = MusicListenerService.currentIsPlaying
             if (isPlayingNow) {
                 pausedIdleSec = 0f
-                if (visualizerSilentSleep) {
-                    if (visualizer != null) stopVisualizer()
-                } else if (!lastVisualizerPlayingState || (visualizer == null && hasAudioPermission && usesAudioResponse())) {
+                if (!lastVisualizerPlayingState) {
                     syncVisualizerWithPlayback()
+                } else if (visualizerSilentSleep) {
+                    if (visualizer != null) stopVisualizer()
+                } else if (visualizer == null && hasAudioPermission && usesAudioResponse() &&
+                    frameTimeNanos / 1_000_000L >= visualizerRetryAfterMs
+                ) {
+                    trySetupVisualizer()
                 }
             } else {
                 pausedIdleSec = (pausedIdleSec + dtSec).coerceAtMost(10f)
@@ -971,37 +1008,26 @@ class DiffuseWallpaperService : WallpaperService() {
 
             updateEffectiveFrameRate()
 
-            val pinnedVersion = PaletteHistoryStore.stateVersion
-            val pinnedChanged = pinnedVersion != lastPinnedStateVersion
-            val pinned = PaletteHistoryStore.pinnedSnapshot
-            val effectiveColors = pinned?.colors ?: MusicListenerService.currentColors
-            val needsArtUpdate = pinnedChanged ||
-                (pinned == null && MusicListenerService.currentAlbumArt !== ogFieldSource) ||
-                (effectiveColors !== targetColors && effectiveColors != targetColors)
-            val isVisuallyStatic = !needsArtUpdate &&
-                !MusicListenerService.currentIsPlaying &&
-                ogSpeedEased < 0.0005f &&
-                ogFadeProgress >= 1f &&
-                fadeProgress >= 1f &&
-                artFadeProgress >= 1f &&
-                !hasInkTrails &&
-                surgeProgress == 0f &&
-                chargePulseProgress == 0f &&
-                ogBorderEased < 0.002f &&
-                !isDebug
-
-            if (isVisuallyStatic && staticFrameDrawn) {
-                // Zero-GPU sleep when user sets paused/drift motion to 0% and screen is settled.
-                choreographer.postFrameCallbackDelayed(this, 250L)
-                return
-            }
-
             if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 3_500_000L) {
                 ogLastDtSec = ogPendingDtSec
                 ogPendingDtSec = 0f
-                draw()
+                val posted = draw()
                 lastDrawTimeNs = frameTimeNanos
-                staticFrameDrawn = isVisuallyStatic
+                // Evaluate after posting: draw() may have started a new field or artwork fade.
+                if (posted && PlaybackPolicy.canPark(
+                        playing = isPlayingNow,
+                        targetSpeed = playSpeed,
+                        easedSpeed = ogSpeedEased,
+                        pulse = ogBorderEased,
+                        animating = ogFadeProgress < 1f || fadeProgress < 1f || artFadeProgress < 1f ||
+                            hasInkTrails || surgeProgress > 0f || chargePulseProgress > 0f || settingsDirty,
+                        capturingAudio = visualizer != null,
+                        debug = isDebug
+                    )
+                ) {
+                    parked = true
+                    return
+                }
             }
 
             // Tight 2ms scheduling slack hits exact VSync cadence on 120Hz LTPO panels without double-wakes.
@@ -1015,7 +1041,6 @@ class DiffuseWallpaperService : WallpaperService() {
             if (visible) {
                 screenOn = powerManager.isInteractive
                 keyguardLocked = keyguardManager?.isKeyguardLocked == true
-                refreshAudioPermissionCache()
                 refreshBatteryState()
             }
             updateDrawingState()
@@ -1055,6 +1080,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 visualizer?.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {}
                     override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                        if (v !== visualizer || !drawing) return
                         if (fft != null && fft.size > trebleEnd * 2) {
                             var bassMag = 0f
                             for (i in 1 until 3) {
@@ -1190,42 +1216,20 @@ class DiffuseWallpaperService : WallpaperService() {
          *    colour easing.
          */
         private fun ensureOgFields() {
-            // Fast-path exit on 99.99% of steady-state frames when track art & pin state haven't changed.
-            if (PaletteHistoryStore.stateVersion == lastPinnedStateVersion &&
-                PaletteHistoryStore.pinnedSnapshot == null &&
-                MusicListenerService.currentAlbumArt === ogFieldSource &&
-                ogFieldNew?.isRecycled == false
-            ) return
-            lastPinnedStateVersion = PaletteHistoryStore.stateVersion
             val pinned = PaletteHistoryStore.pinnedSnapshot
-            val targetKey: Any
-            val artToBlur: Bitmap?
-            val fallbackColors: List<Int>
-
-            if (pinned != null) {
-                val pinnedArt = PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
-                artToBlur = pinnedArt
-                targetKey = pinnedArt ?: "pinned:${pinned.id}"
-                fallbackColors = pinned.colors
-            } else {
-                val liveArt = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
-                if (liveArt != null) {
-                    artToBlur = liveArt
-                    targetKey = liveArt
-                    fallbackColors = MusicListenerService.currentColors
-                } else {
-                    // Only trigger a smooth unpin-back-to-idle transition if we were previously pinned.
-                    if (ogFieldSource is String && (ogFieldSource as String).startsWith("pinned:")) {
-                        artToBlur = null
-                        targetKey = "idle:${MusicListenerService.currentColors.hashCode()}"
-                        fallbackColors = MusicListenerService.currentColors
-                    } else {
-                        return
-                    }
-                }
+            val artToBlur = (if (pinned != null) PaletteHistoryStore.pinnedArtwork else MusicListenerService.currentAlbumArt)
+                ?.takeUnless { it.isRecycled }
+            val fallbackColors = pinned?.colors ?: MusicListenerService.currentColors
+            // Palette lists are stable until the next track. They also key a pin with no bitmap
+            // after a restart, without building a string at the display frame rate.
+            val targetKey: Any = artToBlur ?: fallbackColors
+            if (ogFieldBuilding != null && ogFieldBuilding != targetKey) {
+                // A -> B -> A before B finishes: cancel B even on a cache hit for A.
+                ogFieldGeneration++
+                ogFieldBuilding = null
             }
-
-            if (ogFieldSource == targetKey && ogFieldNew != null && !ogFieldNew!!.isRecycled) return
+            if (pinned == null && artToBlur == null && ogFieldNew == null) return
+            if (ogFieldSource == targetKey && ogFieldNew?.isRecycled == false) return
             if (ogFieldBuilding == targetKey) return
 
             ogFieldBuilding = targetKey
@@ -1255,7 +1259,7 @@ class DiffuseWallpaperService : WallpaperService() {
                     ogFieldNew = next
                     ogFieldSource = targetKey
                     ogFadeProgress = if (start == null) 1f else 0f
-                    staticFrameDrawn = false
+                    wakeRenderer()
                     visualizerSilentSleep = false
                     silentFftTicks = 0
                     tempoTracker.onTrackChanged()
@@ -1667,16 +1671,17 @@ class DiffuseWallpaperService : WallpaperService() {
             vignettePaint.shader = null
         }
 
-        private fun draw() {
+        private fun draw(): Boolean {
             val holder = surfaceHolder
             var canvas: Canvas? = null
+            var rendered = false
             try {
                 canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     holder.lockHardwareCanvas()
                 } else {
                     holder.lockCanvas()
                 }
-                if (canvas == null) return
+                if (canvas == null) return false
 
                 if (isDebug) {
                     frames++
@@ -1707,9 +1712,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 val cx = w / 2f
                 val cy = h / 2f
 
-                // This build ships exactly one renderer: the faithful OG Diffuse pipeline (blurred
-                // album-art field domain-warped by animated fbm noise). Everything below is an
-                // optional overlay on top of that field, in draw order.
+                // The style shader draws the field; overlays stay at native surface resolution.
                 drawOgDiffuseReal(canvas, w, h)
                 if (chargePulseProgress > 0.005f) drawChargePulse(canvas, w, h)
                 if (hasInkTrails) hasInkTrails = inkTrails.draw(canvas, min(w, h))
@@ -1719,7 +1722,6 @@ class DiffuseWallpaperService : WallpaperService() {
                     if (isCenterArtEnabled) {
                         val currentArt = MusicListenerService.currentAlbumArt
                         if (currentArt != null && (currentArt !== lastProcessedArt || centerArtBitmap == null)) {
-                            val previousCenter = centerArtBitmap
                             lastProcessedArt = currentArt
                             try {
                                 centerArtBitmap = if (centerArtBlur < 0.05f) {
@@ -1733,9 +1735,6 @@ class DiffuseWallpaperService : WallpaperService() {
                                     val scaled = Bitmap.createScaledBitmap(tiny, 512, 512, true)
                                     if (tiny !== scaled && !tiny.isRecycled) tiny.recycle()
                                     scaled
-                                }
-                                if (previousCenter != null && previousCenter !== centerArtBitmap && previousCenter !== currentArt && !previousCenter.isRecycled) {
-                                    previousCenter.recycle()
                                 }
                             } catch (e: Exception) { e.printStackTrace() }
                         }
@@ -1808,16 +1807,20 @@ class DiffuseWallpaperService : WallpaperService() {
                 if (isDebug) {
                     canvas.drawText("FPS: $fps", 100f, 200f, debugPaint)
                 }
-
+                rendered = true
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
                 if (canvas != null) {
                     try {
                         holder.unlockCanvasAndPost(canvas)
-                    } catch (e: Exception) { e.printStackTrace() }
+                    } catch (e: Exception) {
+                        rendered = false
+                        e.printStackTrace()
+                    }
                 }
             }
+            return rendered
         }
     }
 }

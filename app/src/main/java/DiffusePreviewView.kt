@@ -18,7 +18,6 @@ import android.util.AttributeSet
 import android.util.Log
 import android.view.Choreographer
 import android.view.View
-import java.util.concurrent.Executors
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
@@ -60,7 +59,13 @@ class DiffusePreviewView @JvmOverloads constructor(
         private var cachedIdleColors: List<Int> = emptyList()
         private var cachedIdleField: Bitmap? = null
 
-        fun requestField(key: Any, art: Bitmap?, fallbackColors: List<Int>) {
+        private fun requestField(art: Bitmap?, fallbackColors: List<Int>, pinned: Boolean) {
+            val key: Any = art ?: fallbackColors
+            if (buildingFieldKey != null && buildingFieldKey != key) {
+                buildGeneration++
+                buildingFieldKey = null
+            }
+            if (!pinned && art == null && cachedArtField == null) return
             if (cachedFieldKey == key && cachedArtField?.isRecycled == false) return
             if (buildingFieldKey == key) return
 
@@ -70,12 +75,9 @@ class DiffusePreviewView @JvmOverloads constructor(
                 if (gen != buildGeneration) return@execute
                 val built = DiffuseFieldBuilder.getOrBuildSharedField(key, art, fallbackColors, PREVIEW_FIELD_PX)
                 mainHandler.post {
-                    if (gen != buildGeneration) {
-                        if (gen == buildGeneration) buildingFieldKey = null
-                        return@post
-                    }
+                    if (gen != buildGeneration) return@post
                     buildingFieldKey = null
-                    if (built == null) return@post
+                    if (built == null || art?.isRecycled == true) return@post
                     prevArtField = cachedArtField ?: cachedIdleField
                     cachedArtField = built
                     cachedFieldKey = key
@@ -109,6 +111,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var screenH = 0f
     private var lastFrameTimeNs = 0L
     private var lastDrawTimeNs = 0L
+    // Small UI indicators can share a frame that is already being drawn.
+    internal var frameObserver: Choreographer.FrameCallback? = null
     var maxFps: Float = 60f
         set(value) {
             field = value.coerceIn(10f, 60f)
@@ -123,11 +127,12 @@ class DiffusePreviewView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
-            if (!value && settingsDirty) {
-                settingsDirty = false
-                updateSettings()
-            } else if (value) {
+            if (value) {
                 releaseShaderLayer()
+            } else {
+                // The soft backdrop applies a local matrix to these same BitmapShaders.
+                boundField = null
+                boundOldField = null
             }
             uniformsDirty = true
             invalidate()
@@ -177,7 +182,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     private var runtimeShader: android.graphics.RuntimeShader? = null
     private val shaderCache = java.util.EnumMap<RenderStyle, Any>(RenderStyle::class.java)
     private var uniformsDirty = true
-    private var settingsDirty = false
+    private var settingsDirty = true
+    private var backdropDirty = true
     private var shaderFailed = false
     private var shaderWidth = 0f
     private var shaderHeight = 0f
@@ -221,7 +227,6 @@ class DiffusePreviewView @JvmOverloads constructor(
 
     init {
         PaletteHistoryStore.ensureLoaded(context)
-        updateSettings()
     }
 
     override fun onAttachedToWindow() {
@@ -230,7 +235,8 @@ class DiffusePreviewView @JvmOverloads constructor(
             prefs.registerOnSharedPreferenceChangeListener(this)
             listenerRegistered = true
         }
-        updateSettings()
+        settingsDirty = true
+        backdropDirty = true
         if (isVisible) {
             lastFrameTimeNs = 0L
             choreographer.removeFrameCallback(this)
@@ -265,17 +271,9 @@ class DiffusePreviewView @JvmOverloads constructor(
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (!isVisible) {
-            settingsDirty = true
-            return
-        }
-        if (backdropSoftMode && key != null && key !in SOFT_BACKDROP_KEYS) {
-            settingsDirty = true
-            return
-        }
-        settingsDirty = false
-        updateSettings()
-        invalidate()
+        settingsDirty = true
+        if (key == null || key in SOFT_BACKDROP_KEYS) backdropDirty = true
+        if (isVisible && (!backdropSoftMode || backdropDirty)) invalidate()
     }
 
     /** Fires a smooth decaying beat pulse so users can preview audio reactivity with a tap. */
@@ -302,6 +300,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     }
 
     private fun updateSettings() {
+        settingsDirty = false
+        backdropDirty = false
         val nextStyle = RenderStyle.fromPreference(
             prefs.getString(RenderStyle.PREF_KEY, RenderStyle.OG_DIFFUSE.prefValue)
         )
@@ -361,11 +361,8 @@ class DiffusePreviewView @JvmOverloads constructor(
     }
 
     fun onResume() {
+        if (isVisible) return
         isVisible = true
-        if (settingsDirty) {
-            settingsDirty = false
-            updateSettings()
-        }
         lastFrameTimeNs = 0L
         lastDrawTimeNs = 0L
         choreographer.removeFrameCallback(this)
@@ -384,10 +381,6 @@ class DiffusePreviewView @JvmOverloads constructor(
             choreographer.removeFrameCallback(this)
             releaseShaderLayer()
         } else if (isVisible) {
-            if (settingsDirty) {
-                settingsDirty = false
-                updateSettings()
-            }
             lastFrameTimeNs = 0L
             lastDrawTimeNs = 0L
             choreographer.removeFrameCallback(this)
@@ -426,6 +419,7 @@ class DiffusePreviewView @JvmOverloads constructor(
         }
 
         if (lastDrawTimeNs == 0L || frameTimeNanos - lastDrawTimeNs >= frameIntervalNs - 3_500_000L) {
+            frameObserver?.doFrame(frameTimeNanos)
             invalidate()
             lastDrawTimeNs = frameTimeNanos
         }
@@ -438,25 +432,15 @@ class DiffusePreviewView @JvmOverloads constructor(
         val w = screenW
         val h = screenH
         if (w <= 0f || h <= 0f) return
+        // Read once per drawn frame, even if an entire preset just changed. Defer shader-only
+        // keys on the soft backdrop until the user actually opens the full-screen preview.
+        if (settingsDirty && (!backdropSoftMode || backdropDirty)) updateSettings()
 
         val pinned = PaletteHistoryStore.pinnedSnapshot
         val effectiveColors = pinned?.colors ?: MusicListenerService.currentColors
-        if (pinned != null) {
-            val pinnedArt = PaletteHistoryStore.pinnedArtwork?.takeUnless { it.isRecycled }
-            val key: Any = pinnedArt ?: "pinned:${pinned.id}"
-            if (cachedFieldKey != key || cachedArtField?.isRecycled != false) {
-                requestField(key, pinnedArt, pinned.colors)
-            }
-        } else {
-            val art = MusicListenerService.currentAlbumArt?.takeUnless { it.isRecycled }
-            if (art != null) {
-                if (cachedFieldKey !== art || cachedArtField?.isRecycled != false) {
-                    requestField(art, art, effectiveColors)
-                }
-            } else if (cachedFieldKey is String && (cachedFieldKey as String).startsWith("pinned:")) {
-                requestField("idle:${effectiveColors.hashCode()}", null, effectiveColors)
-            }
-        }
+        val art = (if (pinned != null) PaletteHistoryStore.pinnedArtwork else MusicListenerService.currentAlbumArt)
+            ?.takeUnless { it.isRecycled }
+        requestField(art, effectiveColors, pinned != null)
 
         val albumField = cachedArtField?.takeUnless { it.isRecycled }
         val field = albumField ?: getIdleField(effectiveColors)
