@@ -7,6 +7,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackPolicyTest {
+    @Test fun progressBurstsDoNotKeepReschedulingTheSafetyCheck() {
+        val events = PlaybackPolicy.ProgressFilter()
+        assertFalse(events.isPositionOnly(3, 20L))
+        events.resolved(3, 20L, ready = true)
+        repeat(600) { assertTrue(events.isPositionOnly(3, 20L)) }
+        assertFalse(events.isPositionOnly(2, 20L)) // pause
+        assertFalse(events.isPositionOnly(3, 21L)) // next item
+        assertEquals(15_000L, PlaybackPolicy.nextCheckMs(true, 1, true, false))
+    }
+
+    @Test fun unresolvedPlayersAndSessionChangesRequireFreshState() {
+        val events = PlaybackPolicy.ProgressFilter()
+        events.resolved(2, -1L, ready = false)
+        assertFalse(events.isPositionOnly(2, -1L))
+        events.resolved(2, -1L, ready = true)
+        assertTrue(events.isPositionOnly(2, -1L))
+        events.reset()
+        assertFalse(events.isPositionOnly(2, -1L))
+    }
+
     @Test fun idleAndPausedSessionsCanWaitForCallbacks() {
         assertNull(PlaybackPolicy.nextCheckMs(true, 0, false, false))
         assertNull(PlaybackPolicy.nextCheckMs(true, 1, false, false))

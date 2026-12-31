@@ -23,7 +23,7 @@
             android:fontFamily="sans-serif-medium"
             android:letterSpacing="0.18"
             android:text="QUICK VIBES"
-            android:textColor="#86FFFFFF"
+            android:textColor="#BDFFFFFF"
             android:textSize="11sp" />
 
         <TextView
@@ -47,13 +47,23 @@
 
     <TextView
         style="@style/SectionHeader"
+        android:text="Motion &amp; battery" />
+
+    <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
+        <include android:id="@+id/rowFluidFps" layout="@layout/item_slider" />
+        <View style="@style/GlassDivider" />
+        <include android:id="@+id/rowFluidIdleSpeed" layout="@layout/item_slider" />
+    </com.gushypushy.diffusereborn.LiquidGlassLayout>
+
+    <TextView
+        style="@style/SectionHeader"
         android:text="Audio reactivity" />
 
     <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
         <TextView
             style="@style/CardCaption"
-            android:text="Optional microphone access lets bass and treble drive the shader pulse. Sleeps automatically while paused." />
+            android:text="Let bass and treble drive the pulse. Audio analysis stops when playback pauses." />
 
         <include
             android:id="@+id/rowBeat"
@@ -102,7 +112,7 @@
 
     <TextView
         style="@style/SectionHeader"
-        android:text="Colour &amp; finish" />
+        android:text="Color &amp; finish" />
 
     <com.gushypushy.diffusereborn.LiquidGlassLayout style="@style/SettingsCard">
 
@@ -143,7 +153,6 @@
         <include android:id="@+id/rowFluidSwirl" layout="@layout/item_slider" />
         <include android:id="@+id/rowFluidStretch" layout="@layout/item_slider" />
         <include android:id="@+id/rowFluidMorph" layout="@layout/item_slider" />
-        <include android:id="@+id/rowFluidFps" layout="@layout/item_slider" />
 
         <Button
             android:id="@+id/btnToggleAdvancedFluid"

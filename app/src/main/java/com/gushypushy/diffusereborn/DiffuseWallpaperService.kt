@@ -115,6 +115,8 @@ class DiffuseWallpaperService : WallpaperService() {
         private var chargePulseProgress = 0f
         private val chargePulseColors = IntArray(5)
         private val chargePulseStops = floatArrayOf(0f, 0.56f, 0.78f, 0.90f, 1f)
+        private var pulsePalette: List<Int>? = null
+        private var pulseAccent = 0
         private val chargePulsePaint by lazy {
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 isDither = true
@@ -247,6 +249,8 @@ class DiffuseWallpaperService : WallpaperService() {
         private var centerArtScale = 1.0f
         private var centerArtBitmap: Bitmap? = null
         private var lastProcessedArt: Bitmap? = null
+        @Volatile private var centerArtGeneration = 0L
+        private var centerArtPending = false
         private val centerArtPaint by lazy {
             Paint().apply {
                 isAntiAlias = true
@@ -532,9 +536,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 prefs.unregisterOnSharedPreferenceChangeListener(this)
                 vignetteBitmap?.recycle()
                 vignetteShader = null
-                // Crisp center art is borrowed from the listener and can still be in a crossfade.
-                centerArtBitmap = null
-                lastProcessedArt = null
+                clearCenterArt()
                 // Drop pending main-thread publishes; shared fields from DiffuseFieldBuilder are
                 // released via nulling (never recycled manually since previews may still sample them).
                 ogFieldHandler.removeCallbacksAndMessages(null)
@@ -642,6 +644,7 @@ class DiffuseWallpaperService : WallpaperService() {
             if (width != screenW || height != screenH) {
                 screenW = width
                 screenH = height
+                surfaceDiagonal = hypot(width.toDouble(), height.toDouble()).toFloat()
                 vignetteBitmap?.recycle()
                 vignetteBitmap = null
                 vignetteShader = null
@@ -738,12 +741,13 @@ class DiffuseWallpaperService : WallpaperService() {
             // --- Album art centrepiece ---
             isCenterArtEnabled = prefs.getBooleanCompat("center_art_on", false)
             val blur = prefs.getIntCompat("center_blur", 0).toFloat() / 100f
-            if (!isCenterArtEnabled || blur != centerArtBlur) {
-                lastProcessedArt = null
-                centerArtBitmap = null
+            centerArtOpacity = (prefs.getIntCompat("center_opacity", 100).toFloat() / 100f * 255).toInt()
+            if (!isCenterArtEnabled || centerArtOpacity == 0) {
+                clearCenterArt()
+            } else if (centerArtBlur != blur) {
+                cancelCenterArtRequest()
             }
             centerArtBlur = blur
-            centerArtOpacity = (prefs.getIntCompat("center_opacity", 100).toFloat() / 100f * 255).toInt()
             centerArtScale = 0.5f + (prefs.getIntCompat("center_size", 50).toFloat() / 50f)
 
             // --- System ---
@@ -927,6 +931,7 @@ class DiffuseWallpaperService : WallpaperService() {
                 choreographer.removeFrameCallback(this)
                 stopVisualizer()
                 clearInkTrails()
+                if (centerArtPending) cancelCenterArtRequest()
                 // Release the offscreen GPU compositing layer texture immediately while hidden/screen off
                 // so zero shader layer VRAM sits resident while the user is in other apps or locked.
                 shaderRenderNode?.discardDisplayList()
@@ -1462,9 +1467,7 @@ class DiffuseWallpaperService : WallpaperService() {
             shader.setFloatUniform("clockCos", cos(morphedTime))
 
             if (useScaledLayer) {
-                // Render the AGSL shader into a compact GPU RenderNode compositing layer (55% = 70% fewer
-                // fragment pixels on smooth washes; 78% = 39% fewer on crisp styles), then bilinearly blit
-                // to the native surface while keeping text, Center Art & Ink Trails at 100% native resolution.
+                // Scale the field separately so text, Center Art and Ink Trails stay at native resolution.
                 val node = shaderRenderNode ?: android.graphics.RenderNode("DiffuseShaderLayer").also {
                     it.setUseCompositingLayer(true, shaderUpscalePaint)
                     shaderRenderNode = it
@@ -1587,6 +1590,8 @@ class DiffuseWallpaperService : WallpaperService() {
             canvas.drawPoints(grainPoints, grainPaint)
         }
 
+        private var surfaceDiagonal = 0f
+
         private fun drawChargePulse(canvas: Canvas, w: Float, h: Float) {
             if (chargePulseProgress <= 0.005f || w <= 0f || h <= 0f) return
             val t = (1f - chargePulseProgress).coerceIn(0f, 1f)
@@ -1595,14 +1600,18 @@ class DiffuseWallpaperService : WallpaperService() {
             val fade = (inv * inv * (if (t < 0.14f) t / 0.14f else 1f)).coerceIn(0f, 1f)
             if (fade <= 0.005f) return
 
-            val diag = hypot(w.toDouble(), h.toDouble()).toFloat()
+            val diag = if (w == screenW.toFloat() && h == screenH.toFloat()) surfaceDiagonal
+                else hypot(w.toDouble(), h.toDouble()).toFloat()
             val radius = (diag * (0.12f + eased * 1.18f)).coerceAtLeast(16f)
             val cx = w * 0.5f
             val cy = h * 0.96f
-            val accent = DiffuseFieldBuilder.accentHighlightColor(targetColors)
+            if (pulsePalette !== targetColors) {
+                pulsePalette = targetColors
+                pulseAccent = DiffuseFieldBuilder.accentHighlightColor(targetColors)
+            }
             val ringPeak = withAlpha(Color.WHITE, (fade * 155f).toInt())
-            val ringTint = withAlpha(accent, (fade * 125f).toInt())
-            val innerGlow = withAlpha(accent, (fade * 52f).toInt())
+            val ringTint = withAlpha(pulseAccent, (fade * 125f).toInt())
+            val innerGlow = withAlpha(pulseAccent, (fade * 52f).toInt())
 
             chargePulseColors[0] = Color.TRANSPARENT
             chargePulseColors[1] = innerGlow
@@ -1671,7 +1680,58 @@ class DiffuseWallpaperService : WallpaperService() {
             vignettePaint.shader = null
         }
 
+        private fun cancelCenterArtRequest() {
+            centerArtGeneration++
+            lastProcessedArt = null
+            centerArtPending = false
+        }
+
+        private fun clearCenterArt() {
+            if (lastProcessedArt != null) cancelCenterArtRequest()
+            centerArtBitmap = null
+        }
+
+        private fun prepareCenterArt() {
+            val source = MusicListenerService.currentAlbumArt
+            if (source == null || source.isRecycled) {
+                clearCenterArt()
+                return
+            }
+            if (source === lastProcessedArt) return
+            val generation = ++centerArtGeneration
+            lastProcessedArt = source
+            val blur = centerArtBlur
+            centerArtPending = blur >= 0.05f
+            if (!centerArtPending) {
+                centerArtBitmap = source
+                return
+            }
+
+            // Keep displaying the last completed cover during a change. Skipped work and stale
+            // completions can occur on fast track skips or while dragging the blur slider.
+            ogFieldExecutor.execute {
+                if (engineDestroyed || generation != centerArtGeneration) return@execute
+                val result = try {
+                    CenterArtwork.prepare(source, blur)
+                } catch (e: RuntimeException) {
+                    android.util.Log.w("DiffuseWallpaper", "Could not prepare center artwork", e)
+                    source
+                }
+                ogFieldHandler.post {
+                    if (engineDestroyed || generation != centerArtGeneration) return@post
+                    centerArtPending = false
+                    if (source !== MusicListenerService.currentAlbumArt || result.isRecycled) {
+                        lastProcessedArt = null
+                    } else {
+                        centerArtBitmap = result
+                    }
+                    wakeRenderer()
+                }
+            }
+        }
+
         private fun draw(): Boolean {
+            if (isCenterArtEnabled && centerArtOpacity > 0) prepareCenterArt()
             val holder = surfaceHolder
             var canvas: Canvas? = null
             var rendered = false
@@ -1718,34 +1778,12 @@ class DiffuseWallpaperService : WallpaperService() {
                 if (hasInkTrails) hasInkTrails = inkTrails.draw(canvas, min(w, h))
 
                 run {
-                    // --- CENTER ART ---
-                    if (isCenterArtEnabled) {
-                        val currentArt = MusicListenerService.currentAlbumArt
-                        if (currentArt != null && (currentArt !== lastProcessedArt || centerArtBitmap == null)) {
-                            lastProcessedArt = currentArt
-                            try {
-                                centerArtBitmap = if (centerArtBlur < 0.05f) {
-                                    // Zero-copy reuse when crisp center art is requested.
-                                    currentArt
-                                } else {
-                                    val blurFactor = 1f - (centerArtBlur * 0.95f)
-                                    val targetW = (currentArt.width * blurFactor).toInt().coerceAtLeast(10)
-                                    val targetH = (currentArt.height * blurFactor).toInt().coerceAtLeast(10)
-                                    val tiny = Bitmap.createScaledBitmap(currentArt, targetW, targetH, true)
-                                    val scaled = Bitmap.createScaledBitmap(tiny, 512, 512, true)
-                                    if (tiny !== scaled && !tiny.isRecycled) tiny.recycle()
-                                    scaled
-                                }
-                            } catch (e: Exception) { e.printStackTrace() }
-                        }
-
-                        if (centerArtBitmap != null) {
-                            val drawSize = 800f * centerArtScale
-                            val halfSize = drawSize / 2f
-                            centerArtPaint.alpha = centerArtOpacity
-                            destRect.set(cx - halfSize, cy - halfSize, cx + halfSize, cy + halfSize)
-                            canvas.drawBitmap(centerArtBitmap!!, null, destRect, centerArtPaint)
-                        }
+                    val cover = centerArtBitmap
+                    if (isCenterArtEnabled && centerArtOpacity > 0 && cover != null && !cover.isRecycled) {
+                        val halfSize = 400f * centerArtScale
+                        centerArtPaint.alpha = centerArtOpacity
+                        destRect.set(cx - halfSize, cy - halfSize, cx + halfSize, cy + halfSize)
+                        canvas.drawBitmap(cover, null, destRect, centerArtPaint)
                     }
 
                     // On API 33+ AGSL shaders, organic film grain & vignette are both folded into

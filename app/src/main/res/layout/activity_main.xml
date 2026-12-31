@@ -31,7 +31,7 @@
         android:id="@+id/mainScroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:clipToPadding="false"
+        android:clipToPadding="true"
         android:fillViewport="true"
         android:overScrollMode="never"
         android:scrollbars="none">
@@ -182,14 +182,6 @@
                             android:textColor="#A0FFFFFF"
                             android:textSize="12sp" />
 
-                        <LinearLayout
-                            android:id="@+id/paletteSwatches"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="7dp"
-                            android:contentDescription="Colors sampled from the current album artwork"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal" />
                     </LinearLayout>
 
                     <!-- Minimalist inline media controls (shown only when a track is loaded) -->
@@ -204,9 +196,9 @@
 
                         <ImageButton
                             android:id="@+id/btnMediaPrev"
-                            android:layout_width="32dp"
-                            android:layout_height="32dp"
-                            android:background="@drawable/liquid_icon_circle"
+                            android:layout_width="38dp"
+                            android:layout_height="48dp"
+                            android:background="?android:attr/selectableItemBackgroundBorderless"
                             android:contentDescription="Previous track"
                             android:padding="7dp"
                             android:scaleType="centerInside"
@@ -214,9 +206,8 @@
 
                         <ImageButton
                             android:id="@+id/btnMediaPlayPause"
-                            android:layout_width="34dp"
-                            android:layout_height="34dp"
-                            android:layout_marginStart="5dp"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
                             android:background="@drawable/liquid_icon_circle"
                             android:contentDescription="Play or pause"
                             android:padding="7dp"
@@ -225,10 +216,9 @@
 
                         <ImageButton
                             android:id="@+id/btnMediaNext"
-                            android:layout_width="32dp"
-                            android:layout_height="32dp"
-                            android:layout_marginStart="5dp"
-                            android:background="@drawable/liquid_icon_circle"
+                            android:layout_width="38dp"
+                            android:layout_height="48dp"
+                            android:background="?android:attr/selectableItemBackgroundBorderless"
                             android:contentDescription="Next track"
                             android:padding="7dp"
                             android:scaleType="centerInside"
@@ -236,19 +226,28 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- A row of generous touch targets with a slim, inset color strip. -->
+                <com.gushypushy.diffusereborn.AlbumColorStrip
+                    android:id="@+id/paletteSwatches"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:baselineAligned="false"
+                    android:orientation="horizontal"
+                    android:visibility="gone" />
+
                 <!-- Recent Palette History & Pin This Vibe strip (auto-appears once tracks play) -->
                 <LinearLayout
                     android:id="@+id/recentPalettesSection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="2dp"
                     android:orientation="vertical"
                     android:visibility="gone">
 
                     <View
                         style="@style/GlassDivider"
                         android:layout_marginTop="0dp"
-                        android:layout_marginBottom="8dp" />
+                        android:layout_marginBottom="4dp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -263,11 +262,11 @@
                             android:layout_weight="1"
                             android:ellipsize="end"
                             android:fontFamily="sans-serif-medium"
-                            android:letterSpacing="0.12"
+                            android:letterSpacing="0.08"
                             android:maxLines="1"
                             android:text="RECENT VIBES  ·  TAP TO PIN"
-                            android:textColor="#88FFFFFF"
-                            android:textSize="9.5sp" />
+                            android:textColor="#C4FFFFFF"
+                            android:textSize="10.5sp" />
 
                         <TextView
                             android:id="@+id/btnUnpinVibe"
@@ -280,12 +279,12 @@
                             android:fontFamily="sans-serif-medium"
                             android:letterSpacing="0.06"
                             android:paddingStart="10dp"
-                            android:paddingTop="3dp"
+                            android:paddingTop="7dp"
                             android:paddingEnd="10dp"
-                            android:paddingBottom="3dp"
-                            android:text="UNPIN"
+                            android:paddingBottom="7dp"
+                            android:text="Use live colors"
                             android:textColor="#F5FFFFFF"
-                            android:textSize="9sp"
+                            android:textSize="11sp"
                             android:visibility="gone" />
                     </LinearLayout>
 
@@ -331,8 +330,10 @@
             <com.gushypushy.diffusereborn.LiquidGlassCapsule
                 android:id="@+id/tabBarContainer"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="56dp"
                 android:layout_marginTop="16dp"
+                android:background="@drawable/tab_pinned_bg"
+                android:translationZ="4dp"
                 android:padding="4dp">
 
                 <com.gushypushy.diffusereborn.LiquidGlassPillIndicator

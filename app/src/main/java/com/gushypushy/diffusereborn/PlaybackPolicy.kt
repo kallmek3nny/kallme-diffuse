@@ -2,6 +2,22 @@ package com.gushypushy.diffusereborn
 
 /** Timers are only needed while a player can change without sending a callback. */
 internal object PlaybackPolicy {
+    /** Only trust repeat position updates from one fully observed, resolved player. */
+    class ProgressFilter {
+        private var state: Int? = null
+        private var queueId = 0L
+
+        fun reset() { state = null }
+
+        fun resolved(playbackState: Int?, activeQueueId: Long, ready: Boolean) {
+            state = if (ready) playbackState else null
+            queueId = activeQueueId
+        }
+
+        fun isPositionOnly(playbackState: Int, activeQueueId: Long): Boolean =
+            state == playbackState && queueId == activeQueueId
+    }
+
     fun nextCheckMs(
         callbacksReady: Boolean,
         controllerCount: Int,

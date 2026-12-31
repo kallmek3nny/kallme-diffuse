@@ -32,6 +32,8 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
         private const val WIDGET_ART_PX = 144
         private var cachedArtSource: Bitmap? = null
         private var cachedRoundedArt: Bitmap? = null
+        // Unknown on a cold process start. Android notifies us when the first/last widget changes.
+        private var widgetsPresent: Boolean? = null
 
         fun trimCache() {
             cachedArtSource = null
@@ -39,10 +41,12 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
         }
 
         fun requestUpdate(context: Context) {
+            if (widgetsPresent == false) return
             val appCtx = context.applicationContext
             val manager = AppWidgetManager.getInstance(appCtx)
             val component = ComponentName(appCtx, DiffuseAppWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
+            widgetsPresent = ids.isNotEmpty()
             if (ids.isEmpty()) return
             updateWidgets(appCtx, manager, ids)
         }
@@ -115,9 +119,7 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.btnWidgetStyle, actionPendingIntent(context, ACTION_WIDGET_NEXT_STYLE, 14))
             }
 
-            for (id in widgetIds) {
-                manager.updateAppWidget(id, views)
-            }
+            manager.updateAppWidget(widgetIds, views)
         }
 
         private fun actionPendingIntent(context: Context, action: String, requestCode: Int): PendingIntent {
@@ -153,7 +155,18 @@ class DiffuseAppWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onEnabled(context: Context) {
+        widgetsPresent = true
+    }
+
+    override fun onDisabled(context: Context) {
+        widgetsPresent = false
+        trimCache()
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        if (appWidgetIds.isEmpty()) return
+        widgetsPresent = true
         updateWidgets(context, appWidgetManager, appWidgetIds)
     }
 

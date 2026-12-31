@@ -52,6 +52,8 @@ class MainActivity : Activity() {
         const val REQUEST_AUDIO_PERMISSION = 101
         const val PREFS_NAME = "diffuse_prefs"
         const val PRESETS_NAME = "diffuse_presets"
+        const val STATE_TAB = "active_tab"
+        const val STATE_ADVANCED = "advanced_expanded"
     }
 
     private lateinit var prefs: android.content.SharedPreferences
@@ -80,9 +82,10 @@ class MainActivity : Activity() {
     private var permissionStatus: TextView? = null
     private var notificationButton: Button? = null
     private var audioButton: Button? = null
-    private lateinit var paletteSwatches: LinearLayout
+    private lateinit var paletteSwatches: AlbumColorStrip
     private lateinit var tabIndicator: View
     private lateinit var tabRow: LinearLayout
+    private lateinit var tabBar: View
     private lateinit var tabViews: List<TextView>
     private val pageViews = arrayOfNulls<View>(4)
     private var fullscreenPeekOverlay: View? = null
@@ -107,7 +110,7 @@ class MainActivity : Activity() {
     private var activeTabIndex = 0
     private var activityResumed = false
     private var isFullscreenPeek = false
-    private var showcaseScrolledVisible = true
+    private var showcaseScrolledVisible = false
     private var advancedFluidExpanded = false
     private val tabEase = DecelerateInterpolator(2.2f)
     private data class StyleTileViews(
@@ -126,6 +129,7 @@ class MainActivity : Activity() {
     private var activeMoodLabel: String? = null
     private var lastArtwork: Bitmap? = null
     private var lastPalette: List<Int> = emptyList()
+    private var paletteAccent = 0
     private var lastDotTint: Int = 0
     private var lastPlayingState: Boolean? = null
     private var cachedAudioGranted: Boolean = false
@@ -265,11 +269,21 @@ class MainActivity : Activity() {
         titleView = findViewById(R.id.textTrackTitle)
         artistView = findViewById(R.id.textTrackArtist)
         mediaControlsRow = findViewById(R.id.mediaControlsRow)
+        // Leave room for the track title on compact screens and with larger text.
+        if (useCompactLayout()) {
+            val island = findViewById<LinearLayout>(R.id.nowPlayingIsland)
+            (mediaControlsRow.parent as ViewGroup).removeView(mediaControlsRow)
+            island.addView(mediaControlsRow, 1, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) })
+            (mediaControlsRow as LinearLayout).gravity = android.view.Gravity.CENTER
+        }
         btnMediaPlayPause = findViewById(R.id.btnMediaPlayPause)
         permissionBanner = findViewById(R.id.bannerPermission)
         paletteSwatches = findViewById(R.id.paletteSwatches)
         tabIndicator = findViewById(R.id.tabIndicator)
         tabRow = findViewById(R.id.tabRow)
+        tabBar = findViewById(R.id.tabBarContainer)
         topHeaderBar = findViewById(R.id.topHeaderBar)
         recentPalettesSection = findViewById(R.id.recentPalettesSection)
         recentPalettesRow = findViewById(R.id.recentPalettesRow)
@@ -293,14 +307,22 @@ class MainActivity : Activity() {
         collectLiquidGlassViews(findViewById(R.id.rootFrame))
         installWindowInsets()
         bindScrollParallax()
-        bindTabNavigation()
+        advancedFluidExpanded = savedInstanceState?.getBoolean(STATE_ADVANCED) ?: false
+        bindTabNavigation(savedInstanceState?.getInt(STATE_TAB) ?: 0)
         bindStylePicker()
         bindTransitionPicker()
         bindFullscreenPeek()
         bindSliders(findViewById(R.id.pageStyles))
         bindSwitches(findViewById(R.id.pageStyles))
         bindActions()
-        runEntranceAnimation()
+        if (savedInstanceState == null) runEntranceAnimation()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        flushSliderEdits()
+        outState.putInt(STATE_TAB, activeTabIndex)
+        outState.putBoolean(STATE_ADVANCED, advancedFluidExpanded)
+        super.onSaveInstanceState(outState)
     }
 
     private fun runEntranceAnimation() {
@@ -324,20 +346,38 @@ class MainActivity : Activity() {
     }
 
     private fun bindScrollParallax() {
-        val visRect = android.graphics.Rect()
-        mainScroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-            val progress = (scrollY.toFloat() / dp(72).toFloat()).coerceIn(0f, 1f)
+        val fadeDistance = dp(72).toFloat()
+        val topGap = dp(8)
+        val minimum = dp(12)
+        val dotRect = android.graphics.Rect()
+        fun updateChrome() {
+            val scrollY = mainScroll.scrollY
+            val progress = (scrollY / fadeDistance).coerceIn(0f, 1f)
             topHeaderBar.alpha = 1f - progress * 0.55f
             topHeaderBar.translationY = -scrollY * 0.12f
             topAuraGlow.alpha = 1f - progress * 0.45f
 
-            liveDotVisible = liveDot.getLocalVisibleRect(visRect)
-            val visibleNow = stylePreviewCard.getLocalVisibleRect(visRect) && visRect.height() > dp(12)
+            // These children are in mainContainer coordinates. Keep the actual controls (including
+            // touch, focus and selection) above the scrolled content without adding a second bar.
+            val shift = (scrollY + topGap - tabBar.top).coerceAtLeast(0)
+            tabBar.translationY = shift.toFloat()
+            if (tabBar.isActivated != (shift > 0)) tabBar.isActivated = shift > 0
+            val visibleTop = tabBar.bottom + shift
+            val visibleBottom = scrollY + mainScroll.height - mainScroll.paddingTop - bottomActionBar.height
+            val visibleNow = stylePreviewCard.visibility == View.VISIBLE &&
+                minOf(stylePreviewCard.bottom, visibleBottom) - maxOf(stylePreviewCard.top, visibleTop) > minimum
+            liveDotVisible = shift == 0 && liveDot.getLocalVisibleRect(dotRect)
             if (visibleNow != showcaseScrolledVisible) {
                 showcaseScrolledVisible = visibleNow
                 syncShowcasePlayback()
             }
         }
+        mainScroll.setOnScrollChangeListener { _, _, _, _, _ -> updateChrome() }
+        val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateChrome() }
+        tabBar.addOnLayoutChangeListener(layout)
+        stylePreviewCard.addOnLayoutChangeListener(layout)
+        mainScroll.addOnLayoutChangeListener(layout)
+        bottomActionBar.addOnLayoutChangeListener(layout)
     }
 
     private fun collectLiquidGlassViews(view: View) {
@@ -374,9 +414,10 @@ class MainActivity : Activity() {
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
+            mainScroll.setPadding(0, safe.top, 0, 0)
             mainContainer.setPaddingRelative(
                 dp(20) + safe.left,
-                dp(18) + safe.top,
+                dp(18),
                 dp(20) + safe.right,
                 dp(124) + safe.bottom
             )
@@ -397,7 +438,7 @@ class MainActivity : Activity() {
         ViewCompat.requestApplyInsets(mainScroll)
     }
 
-    private fun bindTabNavigation() {
+    private fun bindTabNavigation(initialTab: Int) {
         tabViews = listOf(
             findViewById(R.id.tabStyles),
             findViewById(R.id.tabTune),
@@ -411,10 +452,11 @@ class MainActivity : Activity() {
         for ((index, tab) in tabViews.withIndex()) {
             tab.setOnClickListener {
                 tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                selectTab(index, animate = true)
+                if (index == activeTabIndex) mainScroll.smoothScrollTo(0, 0)
+                else selectTab(index, animate = true)
             }
         }
-        selectTab(0, animate = false)
+        selectTab(initialTab, animate = false)
     }
 
     /**
@@ -462,11 +504,10 @@ class MainActivity : Activity() {
             }
         }
         bindQuickMoods(root)
-        val toggleAdvancedBtn = root.findViewById<Button>(R.id.btnToggleAdvancedFluid)
-        toggleAdvancedBtn?.let { attachGlassPressSpring(it) }
-        toggleAdvancedBtn?.setOnClickListener { view ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            advancedFluidExpanded = !advancedFluidExpanded
+        val toggleAdvancedBtn = root.requireViewById<Button>(R.id.btnToggleAdvancedFluid)
+        attachGlassPressSpring(toggleAdvancedBtn)
+        fun setAdvanced(expanded: Boolean, animate: Boolean) {
+            advancedFluidExpanded = expanded
             if (advancedFluidExpanded && advancedFluidGroup == null) {
                 val advStub = root.findViewById<android.view.ViewStub>(R.id.stubAdvancedFluid)
                 val advView = advStub?.inflate()
@@ -475,12 +516,18 @@ class MainActivity : Activity() {
                     bindSliders(advView)
                 }
             }
+            toggleAdvancedBtn.isSelected = advancedFluidExpanded
             toggleAdvancedBtn.text = if (advancedFluidExpanded) {
                 "Advanced noise & vectors  −"
             } else {
                 "Advanced noise & vectors  +"
             }
-            updateExpandableGroup(R.id.groupAdvancedFluid, advancedFluidExpanded, animate = true)
+            updateExpandableGroup(R.id.groupAdvancedFluid, advancedFluidExpanded, animate)
+        }
+        if (advancedFluidExpanded) setAdvanced(true, animate = false)
+        toggleAdvancedBtn.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            setAdvanced(!advancedFluidExpanded, animate = true)
         }
         refreshPermissionState()
     }
@@ -567,7 +614,9 @@ class MainActivity : Activity() {
             tabIndicator.layoutParams.width = segmentWidth
             tabIndicator.requestLayout()
         }
-        val targetX = (index * segmentWidth).toFloat()
+        val targetX = if (tabRow.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            (tabViews[index].right - totalWidth).toFloat()
+        } else tabViews[index].left.toFloat()
         if (animate) {
             tabIndicator.animate().cancel()
             tabIndicator.animate()
@@ -597,7 +646,7 @@ class MainActivity : Activity() {
         activeTabIndex = clamped
         for ((i, tab) in tabViews.withIndex()) {
             val selected = i == clamped
-            tab.setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0x99FFFFFF.toInt())
+            tab.setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xCCFFFFFF.toInt())
             tab.isSelected = selected
         }
         positionTabIndicator(clamped, animate = animate)
@@ -617,7 +666,6 @@ class MainActivity : Activity() {
             styleDescriptionView.visibility = if (fullMode) View.VISIBLE else View.GONE
             styleDotsRow.visibility = if (fullMode) View.VISIBLE else View.GONE
             updatePreviewHintLabel()
-            showcaseScrolledVisible = true
         }
 
         for (i in pageViews.indices) {
@@ -626,9 +674,8 @@ class MainActivity : Activity() {
         // Lightweight GPU-only page reveal (alpha + subtle rise) avoids AutoTransition's full-tree
         // layout capture jank when switching tabs on 120 Hz displays.
         if (animate && changed && targetPage != null) {
-            if (mainScroll.scrollY > dp(32)) {
-                mainScroll.smoothScrollTo(0, 0)
-            }
+            val top = if (tabBar.isActivated) (tabBar.top - dp(8)).coerceAtLeast(0) else 0
+            if (mainScroll.scrollY != top) mainScroll.scrollTo(0, top)
             targetPage.animate().cancel()
             targetPage.alpha = 0f
             targetPage.translationY = dp(8).toFloat()
@@ -866,11 +913,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun useCompactLayout(): Boolean = with(resources.configuration) {
+        screenWidthDp / fontScale < 365f
+    }
+
     private fun bindStylePicker() {
         styleGridContainer.removeAllViews()
         styleTiles.clear()
-        val config = resources.configuration
-        val columns = if (config.screenWidthDp / config.fontScale < 365f) 1 else 2
+        val columns = if (useCompactLayout()) 1 else 2
         val rows = RenderStyle.entries.chunked(columns)
         for ((rowIndex, pair) in rows.withIndex()) {
             val rowLayout = LinearLayout(this).apply {
@@ -1252,6 +1302,8 @@ class MainActivity : Activity() {
             caption.visibility = View.VISIBLE
             seek.max = setting.max
             seek.min = setting.min
+            // Every included row has the same child id. Restore from its own preference only.
+            seek.isSaveEnabled = false
             val current = setting.readValue()
             seek.progress = current
             seek.contentDescription = setting.label
@@ -1445,7 +1497,7 @@ class MainActivity : Activity() {
         if (group.visibility == targetVisibility) return
         if (animate) {
             TransitionManager.beginDelayedTransition(
-                findViewById(R.id.mainContainer),
+                group.parent as ViewGroup,
                 AutoTransition().setDuration(180L)
             )
         }
@@ -1689,15 +1741,12 @@ class MainActivity : Activity() {
             )
             btnMediaPlayPause.contentDescription = if (playingNow) "Pause" else "Play"
         }
-        if (colors != lastPalette) {
-            renderPalette(colors)
-            lastPalette = colors.toList()
+        if (lastPalette != colors) {
+            paletteSwatches.setPalette(colors)
+            paletteAccent = DiffuseFieldBuilder.accentHighlightColor(colors)
+            lastPalette = colors
         }
-        val dotTint = if (showSwatches) {
-            DiffuseFieldBuilder.accentHighlightColor(colors)
-        } else {
-            0xFF83E6B2.toInt()
-        }
+        val dotTint = if (showSwatches) paletteAccent else 0xFF83E6B2.toInt()
         if (dotTint != lastDotTint) {
             lastDotTint = dotTint
             liveDot.background = GradientDrawable().apply {
@@ -1767,6 +1816,7 @@ class MainActivity : Activity() {
 
         if (items.isEmpty()) {
             recentPalettesSection.visibility = View.GONE
+            recentPalettesRow.removeAllViews()
             return
         }
         recentPalettesSection.visibility = View.VISIBLE
@@ -1778,103 +1828,64 @@ class MainActivity : Activity() {
             btnUnpinVibe.visibility = View.GONE
         }
 
-        recentPalettesRow.removeAllViews()
+        while (recentPalettesRow.childCount > items.size) {
+            recentPalettesRow.removeViewAt(recentPalettesRow.childCount - 1)
+        }
         for ((index, snap) in items.withIndex()) {
             val isPinned = pinned?.id == snap.id
-            val chip = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                isClickable = true
-                isFocusable = true
-                setPadding(dp(9), dp(6), dp(11), dp(6))
-                setBackgroundResource(
-                    if (isPinned) R.drawable.liquid_glass_tab_selected else R.drawable.liquid_chip_bg
-                )
-                contentDescription = if (isPinned) "Pinned vibe ${snap.title}. Tap to unpin." else "Pin vibe ${snap.title}"
+            val chip = recentPalettesRow.getChildAt(index) as? TextView ?: createVibeChip(index)
+            if (chip.tag == snap && chip.isSelected == isPinned) continue
+            chip.tag = snap
+            chip.isSelected = isPinned
+            chip.text = snap.title
+            chip.setTextColor(if (isPinned) Color.WHITE else 0xDDFFFFFF.toInt())
+            chip.setBackgroundResource(if (isPinned) R.drawable.liquid_glass_tab_selected else R.drawable.liquid_chip_bg)
+            chip.contentDescription = when {
+                isPinned -> "Unpin ${snap.title}"
+                snap.artist.isBlank() -> "Pin ${snap.title}"
+                else -> "Pin ${snap.title} by ${snap.artist}"
             }
-
             val c0 = snap.colors.getOrElse(0) { 0xFF6B8EF7.toInt() }
             val c1 = snap.colors.getOrElse(1) { c0 }
-            val orb = View(this).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(c0, c1)
-                ).apply {
-                    shape = GradientDrawable.OVAL
-                    setStroke(dp(1), if (isPinned) 0xE6FFFFFF.toInt() else 0x80FFFFFF.toInt())
-                }
-            }
-            chip.addView(orb, LinearLayout.LayoutParams(dp(14), dp(14)))
+            val orb = chip.compoundDrawablesRelative[0] as GradientDrawable
+            orb.setColors(intArrayOf(c0, c1))
+            orb.setStroke(dp(1), if (isPinned) Color.WHITE else 0x80FFFFFF.toInt())
+        }
+    }
 
-            val label = TextView(this).apply {
-                text = snap.title
-                setTextColor(if (isPinned) 0xFFFFFFFF.toInt() else 0xDDFFFFFF.toInt())
-                textSize = 11.5f
-                typeface = android.graphics.Typeface.create(
-                    "sans-serif-medium",
-                    if (isPinned) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
-                )
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                maxWidth = dp(104)
+    private fun createVibeChip(index: Int): TextView {
+        val chip = TextView(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isFocusable = true
+            setPadding(dp(10), dp(7), dp(13), dp(7))
+            minHeight = dp(38)
+            maxWidth = dp(156)
+            textSize = 12f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            compoundDrawablePadding = dp(7)
+            val orb = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                orientation = GradientDrawable.Orientation.TL_BR
+                setBounds(0, 0, dp(15), dp(15))
             }
-            chip.addView(
-                label,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(7) }
-            )
-
-            attachGlassPressSpring(chip)
-            chip.setOnClickListener { view ->
+            setCompoundDrawablesRelative(orb, null, null, null)
+            setOnClickListener { view ->
+                val snap = view.tag as PaletteSnapshot
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                val nowPinned = PaletteHistoryStore.togglePin(this, snap)
+                val nowPinned = PaletteHistoryStore.togglePin(this@MainActivity, snap)
                 refreshNowPlaying()
                 previewShowcase.triggerPulse(0.75f)
                 previewView.triggerPulse(0.6f)
                 showToast(if (nowPinned) "Pinned \"${snap.title}\"" else "Returned to live album colors")
             }
-
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                if (index > 0) marginStart = dp(7)
-            }
-            recentPalettesRow.addView(chip, lp)
         }
-    }
-
-    private fun renderPalette(colors: List<Int>) {
-        paletteSwatches.removeAllViews()
-        for ((index, color) in colors.take(5).withIndex()) {
-            val hex = String.format(Locale.US, "#%06X", color and 0xFFFFFF)
-            val swatch = View(this).apply {
-                contentDescription = "Copy album color $hex"
-                isClickable = true
-                isFocusable = true
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(color)
-                    setStroke(dp(1), 0x80FFFFFF.toInt())
-                }
-                setOnClickListener { v ->
-                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    v.animate().cancel()
-                    v.scaleX = 1.35f
-                    v.scaleY = 1.35f
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(tabEase).start()
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Diffuse color", hex))
-                    showToast("Copied $hex")
-                }
-            }
-            val params = LinearLayout.LayoutParams(dp(11), dp(11)).apply {
-                if (index > 0) marginStart = dp(6)
-            }
-            paletteSwatches.addView(swatch, params)
-        }
+        attachGlassPressSpring(chip)
+        recentPalettesRow.addView(chip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { if (index > 0) marginStart = dp(7) })
+        return chip
     }
 
     private fun showAppFilterDialog(allowList: Boolean) {

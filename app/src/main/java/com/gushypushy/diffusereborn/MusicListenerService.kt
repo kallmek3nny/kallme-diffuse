@@ -98,7 +98,7 @@ class MusicListenerService : NotificationListenerService() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
 
-    private var lastNotifyKey: String = ""
+    private val progressFilter = PlaybackPolicy.ProgressFilter()
     @Volatile private var artworkGeneration = 0L
     @Volatile private var lastProcessedTrack = ""
     @Volatile private var lastArtworkFingerprint = 0L
@@ -123,6 +123,9 @@ class MusicListenerService : NotificationListenerService() {
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
+            // Position, speed and buffered position don't drive the wallpaper. The periodic
+            // recovery check stays scheduled, and metadata callbacks always request fresh art.
+            if (state != null && progressFilter.isPositionOnly(state.state, state.activeQueueItemId)) return
             requestCheck()
         }
 
@@ -143,6 +146,7 @@ class MusicListenerService : NotificationListenerService() {
     // Merge that burst, including any request for updated artwork, into one session query.
     private fun requestCheck(artwork: Boolean = false) {
         if (!observing) return
+        progressFilter.reset()
         checkArtwork = checkArtwork || artwork
         if (checkQueued) return
         checkQueued = true
@@ -154,6 +158,7 @@ class MusicListenerService : NotificationListenerService() {
         override fun run() {
             checkQueued = false
             if (!observing) return
+            progressFilter.reset()
             val artwork = checkArtwork
             checkArtwork = false
             attachSessionListeners()
@@ -219,6 +224,7 @@ class MusicListenerService : NotificationListenerService() {
             checkQueued = false
             checkArtwork = false
             notificationKey = null
+            progressFilter.reset()
             detachSessionListeners()
         }
     }
@@ -257,15 +263,19 @@ class MusicListenerService : NotificationListenerService() {
         return true
     }
 
-    private fun notifyMetadataChangedIfNeeded() {
-        val key =
-            "${currentPackageName}|${currentTitle}|${currentArtist}|${currentAlbum}|${currentIsPlaying}|${currentAlbumArt?.hashCode() ?: 0}|${currentColors.joinToString(",")}"
-        if (key == lastNotifyKey) return
-        lastNotifyKey = key
+    private fun publishTrack(pkg: String, title: String, artist: String, album: String, playing: Boolean) {
+        if (currentPackageName == pkg && currentTitle == title && currentArtist == artist &&
+            currentAlbum == album && currentIsPlaying == playing) return
+        currentPackageName = pkg
+        currentTitle = title
+        currentArtist = artist
+        currentAlbum = album
+        currentIsPlaying = playing
+        notifyMediaChanged()
+    }
 
-        // App-only broadcast
-        val intent = Intent(ACTION_METADATA_CHANGED).setPackage(packageName)
-        sendBroadcast(intent)
+    private fun notifyMediaChanged() {
+        sendBroadcast(Intent(ACTION_METADATA_CHANGED).setPackage(packageName))
         DiffuseAppWidgetProvider.requestUpdate(this)
     }
 
@@ -337,37 +347,36 @@ class MusicListenerService : NotificationListenerService() {
         if (!currentIsPlaying) return
         // Keep the last palette, but let the renderer release audio and return to paused motion.
         currentIsPlaying = false
-        notifyMetadataChangedIfNeeded()
+        notifyMediaChanged()
     }
 
     private fun refreshMedia(forceArtwork: Boolean): Long? {
         val sessions = sessionManager.getActiveSessions(listenerName).filter { isPackageAllowed(it.packageName) }
         // Reading playbackState crosses Binder. Read each candidate once, in system priority order.
         var chosen: MediaController? = null
-        var state: Int? = null
+        var playback: PlaybackState? = null
         var metadata: MediaMetadata? = null
         for (candidate in sessions) {
-            val playback = candidate.playbackState?.state
-            if (metadata != null && playback != PlaybackState.STATE_PLAYING) continue
+            val candidateState = candidate.playbackState
+            if (metadata != null && candidateState?.state != PlaybackState.STATE_PLAYING) continue
             val data = candidate.metadata
             if (chosen == null || data != null) {
                 chosen = candidate
                 metadata = data
-                state = playback
-                if (playback == PlaybackState.STATE_PLAYING && data != null) break
+                playback = candidateState
+                if (playback?.state == PlaybackState.STATE_PLAYING && data != null) break
             }
         }
+        val state = playback?.state
         val changed = chosen?.sessionToken != trackedController?.sessionToken
         trackController(chosen)
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val sessionHasTitle = chosen != null && title.isNotBlank()
         if (chosen != null && sessionHasTitle) {
-            currentPackageName = chosen.packageName
-            currentTitle = title
-            currentArtist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
-            currentAlbum = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
-            currentIsPlaying = state == PlaybackState.STATE_PLAYING
-            notifyMetadataChangedIfNeeded()
+            publishTrack(chosen.packageName, title,
+                metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty(),
+                metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
+                state == PlaybackState.STATE_PLAYING)
         }
 
         val cached = sessionHasTitle && !forceArtwork && !changed && notificationKey == null &&
@@ -388,13 +397,10 @@ class MusicListenerService : NotificationListenerService() {
             val extras = fallback?.notification?.extras
             val fallbackTitle = extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
             if (fallback != null && fallbackTitle.isNotBlank()) {
-                currentPackageName = fallback.packageName
-                currentTitle = fallbackTitle
-                currentArtist = extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
-                currentAlbum = ""
                 if (chosen?.packageName != fallback.packageName) art = null
-                currentIsPlaying = chosen?.packageName != fallback.packageName || state == null || state == PlaybackState.STATE_PLAYING
-                notifyMetadataChangedIfNeeded()
+                publishTrack(fallback.packageName, fallbackTitle,
+                    extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty(), "",
+                    chosen?.packageName != fallback.packageName || state == null || state == PlaybackState.STATE_PLAYING)
             } else {
                 art = null
                 setPaused()
@@ -406,8 +412,12 @@ class MusicListenerService : NotificationListenerService() {
         }
         if (art != null && !art.isRecycled) processBitmapFast(art)
 
+        val callbacksReady = sessionsListenerRegistered && (chosen == null || trackedController != null)
+        progressFilter.resolved(state, playback?.activeQueueItemId ?: -1L,
+            ready = callbacksReady && sessions.size == 1 && !incomplete &&
+                (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_PAUSED))
         return PlaybackPolicy.nextCheckMs(
-            callbacksReady = sessionsListenerRegistered && (chosen == null || trackedController != null),
+            callbacksReady = callbacksReady,
             controllerCount = sessions.size,
             playing = currentIsPlaying,
             needsFallback = incomplete && (chosen != null || fallback != null)
@@ -529,8 +539,7 @@ class MusicListenerService : NotificationListenerService() {
                     lastProcessedTrack = track
                     currentColors = colors
                     currentAlbumArt = published
-                    notifyMetadataChangedIfNeeded()
-                    android.util.Log.d("DiffuseTransition", "artwork ready generation=$generation track=$currentTitle")
+                    notifyMediaChanged()
                 }
             } catch (e: Exception) {
                 if (artBitmap !== original && artBitmap !== currentAlbumArt) artBitmap?.recycle()

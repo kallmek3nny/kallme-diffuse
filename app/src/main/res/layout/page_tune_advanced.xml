@@ -16,5 +16,4 @@
     <include android:id="@+id/rowFluidFlow" layout="@layout/item_slider" />
     <include android:id="@+id/rowFluidOffsetX" layout="@layout/item_slider" />
     <include android:id="@+id/rowFluidOffsetY" layout="@layout/item_slider" />
-    <include android:id="@+id/rowFluidIdleSpeed" layout="@layout/item_slider" />
 </LinearLayout>
